@@ -1,0 +1,17 @@
+.{
+    .name = .veduta,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0xaaf39091139e6b63,
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "bindings",
+        "include",
+        "src",
+        "tests",
+        "CMakeLists.txt",
+        "LICENSE",
+        "README.md",
+    },
+}
