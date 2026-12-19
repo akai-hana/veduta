@@ -3,7 +3,7 @@
 Nonlinear-projection rendering for real-time graphics.
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections.
-It provides CPU projection math and matching GLSL 330 snippets for standard,
+It provides CPU projection math and matching GLSL 330 snippets for rectilinear,
 Panini, stereographic, Mercator, and equirectangular projections, with smooth
 blending between any two of them. It has no renderer backend and no ray tracing:
 you can rasterize geometry directly at native resolution through the vertex
@@ -14,12 +14,12 @@ included.
 
 ## Features
 
-- Standard, Panini, stereographic, Mercator, and equirectangular projections.
+- Rectilinear, Panini, stereographic, Mercator, and equirectangular projections.
 - Lens modes:
   - `OFF` — plain rectilinear.
   - `AUTO` — Flex FOV curve:
-    - standard below 90° horizontal FOV,
-    - standard → Panini blend from 90° to 160°,
+    - rectilinear below 90° horizontal FOV,
+    - rectilinear → Panini blend from 90° to 160°,
     - Panini → Mercator blend from 160° to 300°,
     - Mercator at 300° and above.
   - `MANUAL` — arbitrary projection pair with a blend weight.
@@ -45,10 +45,10 @@ included.
 - Field of view is the display horizontal field of view in degrees. Vertical
   NDC extent corresponds to the display aspect ratio stored in the projector.
 - The `scales` vector used by the GLSL snippets is
-  `(standard, panini, stereographic, linear)` from `vd_projector.scale`.
+  `(rectilinear, panini, stereographic, linear)` from `vd_projector.scale`.
   Mercator and equirectangular share the linear scale.
 - Projection enum values match the GLSL `ivec2 projections` indices:
-  `0` standard, `1` Panini, `2` stereographic, `3` Mercator,
+  `0` rectilinear, `1` Panini, `2` stereographic, `3` Mercator,
   `4` equirectangular.
 
 ## Build
@@ -115,8 +115,8 @@ requests automatically).
 vd_lens_config lens = {
     .mode = VD_LENS_AUTO,
     .fov_deg = 120.0f,
-    .projection_a = VD_STANDARD,
-    .projection_b = VD_STANDARD,
+    .projection_a = VD_RECTILINEAR,
+    .projection_b = VD_RECTILINEAR,
     .blend = 0.0f,
 };
 vd_projector proj = vd_projector_init(&lens, aspect);

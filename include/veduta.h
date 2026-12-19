@@ -3,7 +3,7 @@
  * Veduta - nonlinear-projection rendering
  *
  * A small, dependency-free C library providing projection math and GLSL
- * snippets for direct rasterization and inverse ray mapping of standard,
+ * snippets for direct rasterization and inverse ray mapping of rectilinear,
  * Panini, stereographic, Mercator, and equirectangular lenses.
  *
  * Conventions:
@@ -29,7 +29,7 @@ extern "C" {
 #define VD_VERSION_PATCH 0
 
 typedef enum vd_projection {
-    VD_STANDARD = 0,
+    VD_RECTILINEAR = 0,
     VD_PANINI = 1,
     VD_STEREOGRAPHIC = 2,
     VD_MERCATOR = 3,
@@ -39,7 +39,7 @@ typedef enum vd_projection {
 
 typedef enum vd_lens_mode {
     VD_LENS_OFF = 0,    /* plain rectilinear */
-    VD_LENS_AUTO = 1,   /* Flex FOV curve: standard -> Panini -> Mercator */
+    VD_LENS_AUTO = 1,   /* Flex FOV curve: rectilinear -> Panini -> Mercator */
     VD_LENS_MANUAL = 2  /* blend projection_a into projection_b */
 } vd_lens_mode;
 
@@ -57,7 +57,7 @@ typedef enum vd_status {
 /* Tessellation hint: relative curvature of a flat surface under the lens.
  * Rectilinear is 0; higher values want denser subdivision near the camera.
  * This is a hint, not a required mesh resolution. */
-#define VD_AUTO_STANDARD_MAX_HFOV 90.0f
+#define VD_AUTO_RECTILINEAR_MAX_HFOV 90.0f
 #define VD_AUTO_PANINI_MAX_HFOV 160.0f
 #define VD_AUTO_MERCATOR_MAX_HFOV 300.0f
 
@@ -89,7 +89,7 @@ typedef struct vd_lens_config {
 } vd_lens_config;
 
 /* Resolved mapping for one frame. Cheap to copy and reuse on the CPU or
- * upload to the GLSL snippets. scale[0..3] are the standard, Panini,
+ * upload to the GLSL snippets. scale[0..3] are the rectilinear, Panini,
  * stereographic, and linear (Mercator/equirectangular) scales. */
 typedef struct vd_projector {
     vd_projection projection_a;
@@ -167,7 +167,7 @@ int vd_projector_direct_supported(const vd_projector *projector);
  *                         ivec2 projections, float blend,
  *                         float near_plane, float far_plane);
  *
- * `scales` is (standard, panini, stereographic, linear) from
+ * `scales` is (rectilinear, panini, stereographic, linear) from
  * vd_projector.scale; `projections` is (A, B) projection indices.
  */
 const char *vd_glsl_ray(void);

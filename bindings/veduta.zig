@@ -15,7 +15,7 @@ pub const LensConfig = c.vd_lens_config;
 pub const Projector = c.vd_projector;
 pub const ProjectionInfo = c.vd_projection_info;
 
-pub const standard: Projection = c.VD_STANDARD;
+pub const rectilinear: Projection = c.VD_RECTILINEAR;
 pub const panini: Projection = c.VD_PANINI;
 pub const stereographic: Projection = c.VD_STEREOGRAPHIC;
 pub const mercator: Projection = c.VD_MERCATOR;

@@ -20,7 +20,7 @@
 #define VD_MIN_ASPECT 0.001f
 
 static const vd_projection_info projection_infos[VD_PROJECTION_COUNT] = {
-    { "standard", 178.0f, 0.0f, 0u },
+    { "rectilinear", 178.0f, 0.0f, 0u },
     { "panini", 358.0f, 1.0f, VD_INFO_ANTIPODE },
     { "stereographic", 358.0f, 1.5f, VD_INFO_ANTIPODE },
     { "mercator", 360.0f, 2.0f, VD_INFO_POLES | VD_INFO_SEAM },
@@ -47,7 +47,7 @@ static int valid_projection(vd_projection projection)
 static float scale_index(const vd_projector *projector, vd_projection projection)
 {
     switch (projection) {
-    case VD_STANDARD: return projector->scale[0];
+    case VD_RECTILINEAR: return projector->scale[0];
     case VD_PANINI: return projector->scale[1];
     case VD_STEREOGRAPHIC: return projector->scale[2];
     case VD_MERCATOR:
@@ -58,7 +58,7 @@ static float scale_index(const vd_projector *projector, vd_projection projection
 
 const vd_projection_info *vd_projection_info_get(vd_projection projection)
 {
-    if (!valid_projection(projection)) return &projection_infos[VD_STANDARD];
+    if (!valid_projection(projection)) return &projection_infos[VD_RECTILINEAR];
     return &projection_infos[projection];
 }
 
@@ -79,7 +79,7 @@ float vd_vfov_to_hfov(float vfov_deg, float aspect)
 float vd_projection_scale(vd_projection projection, float hfov_deg)
 {
     switch (projection) {
-    case VD_STANDARD: {
+    case VD_RECTILINEAR: {
         float f = fminf(hfov_deg, 178.0f) * VD_DEG2RAD;
         return tanf(f * 0.5f);
     }
@@ -112,15 +112,15 @@ static vd_projector make_projector(
     float aspect)
 {
     vd_projector projector;
-    if (!valid_projection(projection_a)) projection_a = VD_STANDARD;
-    if (!valid_projection(projection_b)) projection_b = VD_STANDARD;
+    if (!valid_projection(projection_a)) projection_a = VD_RECTILINEAR;
+    if (!valid_projection(projection_b)) projection_b = VD_RECTILINEAR;
 
     projector.projection_a = projection_a;
     projector.projection_b = projection_b;
     projector.blend = clampf(blend, 0.0f, 1.0f);
     projector.hfov_deg = hfov_deg;
     projector.aspect = sanitize_aspect(aspect);
-    projector.scale[0] = vd_projection_scale(VD_STANDARD, hfov_deg);
+    projector.scale[0] = vd_projection_scale(VD_RECTILINEAR, hfov_deg);
     projector.scale[1] = vd_projection_scale(VD_PANINI, hfov_deg);
     projector.scale[2] = vd_projection_scale(VD_STEREOGRAPHIC, hfov_deg);
     projector.scale[3] = vd_projection_scale(VD_MERCATOR, hfov_deg);
@@ -145,13 +145,13 @@ static float parabola(float linear)
 
 vd_projector vd_projector_auto(float hfov_deg, float aspect)
 {
-    if (hfov_deg < VD_AUTO_STANDARD_MAX_HFOV) {
-        return make_projector(VD_STANDARD, VD_STANDARD, 0.0f, hfov_deg, aspect);
+    if (hfov_deg < VD_AUTO_RECTILINEAR_MAX_HFOV) {
+        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, hfov_deg, aspect);
     }
     if (hfov_deg < VD_AUTO_PANINI_MAX_HFOV) {
-        float linear = (hfov_deg - VD_AUTO_STANDARD_MAX_HFOV) /
-            (VD_AUTO_PANINI_MAX_HFOV - VD_AUTO_STANDARD_MAX_HFOV);
-        return make_projector(VD_STANDARD, VD_PANINI, parabola(linear), hfov_deg, aspect);
+        float linear = (hfov_deg - VD_AUTO_RECTILINEAR_MAX_HFOV) /
+            (VD_AUTO_PANINI_MAX_HFOV - VD_AUTO_RECTILINEAR_MAX_HFOV);
+        return make_projector(VD_RECTILINEAR, VD_PANINI, parabola(linear), hfov_deg, aspect);
     }
     if (hfov_deg < VD_AUTO_MERCATOR_MAX_HFOV) {
         float linear = (hfov_deg - VD_AUTO_PANINI_MAX_HFOV) /
@@ -167,7 +167,7 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
 
     switch (lens->mode) {
     case VD_LENS_OFF:
-        return make_projector(VD_STANDARD, VD_STANDARD, 0.0f, lens->fov_deg, aspect);
+        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, lens->fov_deg, aspect);
     case VD_LENS_AUTO:
         return vd_projector_auto(lens->fov_deg, aspect);
     case VD_LENS_MANUAL:
@@ -178,7 +178,7 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
             lens->fov_deg,
             aspect);
     default:
-        return make_projector(VD_STANDARD, VD_STANDARD, 0.0f, lens->fov_deg, aspect);
+        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, lens->fov_deg, aspect);
     }
 }
 
@@ -207,7 +207,7 @@ static int inverse_component(
     float out[3])
 {
     switch (projection) {
-    case VD_STANDARD: {
+    case VD_RECTILINEAR: {
         float x = cx * scale;
         float y = cy * scale;
         float inv = 1.0f / sqrtf(1.0f + x * x + y * y);
@@ -350,7 +350,7 @@ static vd_status forward_component(
     if (len2 < VD_EPS * VD_EPS) return VD_INVALID;
 
     switch (projection) {
-    case VD_STANDARD: {
+    case VD_RECTILINEAR: {
         if (Z <= VD_EPS) return VD_BEHIND;
         float s = projector->scale[0];
         *out_cx = (X / Z) / s;

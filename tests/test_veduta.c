@@ -41,7 +41,7 @@ static void test_info(void)
     }
     CHECK(vd_projection_info_get(VD_PANINI)->flags & VD_INFO_ANTIPODE);
     CHECK(vd_projection_info_get(VD_MERCATOR)->flags & VD_INFO_SEAM);
-    CHECK(vd_projection_info_get(VD_STANDARD)->flags == 0u);
+    CHECK(vd_projection_info_get(VD_RECTILINEAR)->flags == 0u);
 }
 
 static void test_fov(void)
@@ -57,7 +57,7 @@ static void test_fov(void)
 
 static void test_scales(void)
 {
-    CHECK_NEAR(vd_projection_scale(VD_STANDARD, 90.0f), tanf((float)(M_PI / 4.0)), 1e-5);
+    CHECK_NEAR(vd_projection_scale(VD_RECTILINEAR, 90.0f), tanf((float)(M_PI / 4.0)), 1e-5);
     CHECK_NEAR(vd_projection_scale(VD_PANINI, 180.0f), 2.0, 1e-5);
     CHECK_NEAR(vd_projection_scale(VD_STEREOGRAPHIC, 180.0f), 1.0, 1e-5);
     CHECK_NEAR(vd_projection_scale(VD_MERCATOR, 180.0f), (float)(M_PI / 2.0), 1e-5);
@@ -113,10 +113,10 @@ static void test_roundtrips(void)
         float blend;
         float hfov;
     } blends[] = {
-        { VD_STANDARD, VD_PANINI, 0.5f, 100.0f },
-        { VD_STANDARD, VD_PANINI, 0.75f, 120.0f },
+        { VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f },
+        { VD_RECTILINEAR, VD_PANINI, 0.75f, 120.0f },
         { VD_PANINI, VD_MERCATOR, 0.5f, 140.0f },
-        { VD_STANDARD, VD_STEREOGRAPHIC, 0.4f, 100.0f },
+        { VD_RECTILINEAR, VD_STEREOGRAPHIC, 0.4f, 100.0f },
         { VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.6f, 90.0f },
         { VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 80.0f },
     };
@@ -159,13 +159,13 @@ static void test_auto_curve(void)
 
     vd_lens_config lens = { VD_LENS_OFF, 100.0f, VD_MERCATOR, VD_PANINI, 1.0f };
     vd_projector off = vd_projector_init(&lens, aspect);
-    CHECK(off.projection_a == VD_STANDARD);
-    CHECK(off.projection_b == VD_STANDARD);
+    CHECK(off.projection_a == VD_RECTILINEAR);
+    CHECK(off.projection_b == VD_RECTILINEAR);
     CHECK(off.blend == 0.0f);
 
     lens.mode = VD_LENS_AUTO;
     vd_projector auto_p = vd_projector_init(&lens, aspect);
-    CHECK(auto_p.projection_a == VD_STANDARD || auto_p.projection_a == VD_PANINI);
+    CHECK(auto_p.projection_a == VD_RECTILINEAR || auto_p.projection_a == VD_PANINI);
 
     lens.mode = VD_LENS_MANUAL;
     vd_projector manual = vd_projector_init(&lens, aspect);
@@ -186,7 +186,7 @@ static void test_direct_support(void)
     vd_projector auto_100 = vd_projector_auto(100.0f, aspect);
     CHECK(vd_projector_direct_supported(&auto_100) == 1);
 
-    vd_projector wide = vd_projector_create(VD_STANDARD, VD_STANDARD, 0.0f, 360.0f, aspect);
+    vd_projector wide = vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 360.0f, aspect);
     CHECK(vd_projector_direct_supported(&wide) == 0);
 
     vd_projector mercator_wide = vd_projector_create(
