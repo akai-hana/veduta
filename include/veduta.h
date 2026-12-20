@@ -148,9 +148,11 @@ vd_status vd_project_clip(
     float out_clip_xyzw[4]);
 
 /* Returns 1 when the lens is safe for a direct native-resolution raster
- * pass over the display: every display ray points forward and the forward
- * mapping round-trips without crossing a seam or singularity. Otherwise an
- * inverse-ray warp fallback should be used. */
+ * pass over the display: the resolved projection is purely rectilinear,
+ * every display ray points forward, and the forward mapping round-trips
+ * without crossing a seam or singularity. Nonlinear and blended lenses are
+ * never direct-safe because off-screen vertices do not map linearly through
+ * homogeneous clip space; use the inverse-ray warp fallback instead. */
 int vd_projector_direct_supported(const vd_projector *projector);
 
 /* GLSL 330 snippets. Functions take explicit values so the caller keeps

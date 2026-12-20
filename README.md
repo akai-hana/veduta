@@ -46,6 +46,7 @@ The API is plain C structs and functions with no allocation or global state, so 
 - Closed-form inverse mapping (display NDC to ray, `vd_screen_to_ray`) and forward mapping (direction to display NDC, `vd_project_direction`); blended pairs use a short 2D Newton solve.
 - View-space clip projection (`vd_project_clip`) for the direct vertex path.
 - `vd_projector_direct_supported` reports whether a lens is safe to rasterize directly over the display:
+  - the resolved projection is purely rectilinear,
   - every sampled display ray points clearly forward, and
   - the forward mapping round-trips without crossing a seam or singularity.
 - GLSL 330 source snippets:

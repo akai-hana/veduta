@@ -177,14 +177,26 @@ static void test_auto_curve(void)
 static void test_direct_support(void)
 {
     const float aspect = 16.0f / 9.0f;
-    for (int proj = 0; proj < VD_PROJECTION_COUNT; proj++) {
+    vd_projector rect = vd_projector_create(
+        VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 100.0f, aspect);
+    CHECK(vd_projector_direct_supported(&rect) == 1);
+
+    /* Nonlinear projections, even pure or lightly blended, are only safe
+     * through the inverse-ray warp fallback. */
+    for (int proj = VD_PANINI; proj < VD_PROJECTION_COUNT; proj++) {
         vd_projector p = vd_projector_create(
             (vd_projection)proj, (vd_projection)proj, 0.0f, 100.0f, aspect);
-        CHECK(vd_projector_direct_supported(&p) == 1);
+        CHECK(vd_projector_direct_supported(&p) == 0);
     }
 
     vd_projector auto_100 = vd_projector_auto(100.0f, aspect);
-    CHECK(vd_projector_direct_supported(&auto_100) == 1);
+    CHECK(vd_projector_direct_supported(&auto_100) == 0);
+
+    vd_projector auto_160 = vd_projector_auto(160.0f, aspect);
+    CHECK(vd_projector_direct_supported(&auto_160) == 0);
+
+    vd_projector auto_173 = vd_projector_auto(173.0f, aspect);
+    CHECK(vd_projector_direct_supported(&auto_173) == 0);
 
     vd_projector wide = vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 360.0f, aspect);
     CHECK(vd_projector_direct_supported(&wide) == 0);

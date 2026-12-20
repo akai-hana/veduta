@@ -557,6 +557,10 @@ int vd_projector_direct_supported(const vd_projector *projector)
 {
     if (projector == NULL) return 0;
 
+    /* Direct clip interpolation is exact only for rectilinear projection;
+     * nonlinear and blended lenses need the inverse-ray warp fallback. */
+    if (vd_projector_curvature(projector) > 0.0f) return 0;
+
     const int steps = 8;
     for (int iy = 0; iy <= steps; iy++) {
         float ndc_y = (float)iy / (float)steps * 2.0f - 1.0f;
