@@ -36,10 +36,10 @@ The API is plain C structs and functions with no allocation or global state, so 
 - Lens modes:
   - `VD_LENS_OFF`: plain rectilinear.
   - `VD_LENS_AUTO`: Dynamic FOV curve (inspired by [Flex FOV](https://github.com/shaunlebron/flex-fov)), based on horizontal FOV in degrees:
-    - below 90: rectilinear,
-    - 90 to 160: rectilinear to Panini blend,
-    - 160 to 300: Panini to Mercator blend,
-    - 300 and above: Mercator.
+    - <90: rectilinear,
+    - 90-160: rectilinear to Panini blend,
+    - 160-300: Panini to Mercator blend,
+    - \>300: Mercator.
   - `VD_LENS_MANUAL`: any projection pair with a blend weight.
 - Projector setup: `vd_projector_init` resolves a projector from a lens config, `vd_projector_create` builds one from two projections and a blend weight, and `vd_projector_auto` builds one for the dynamic FOV curve.
 - `vd_projection_info_get` returns a projection's name, maximum horizontal FOV, curvature hint, and domain flags (seam, antipode singularity, poles).
@@ -200,3 +200,11 @@ vec3 ray = vd_screen_to_ray(ndc, uAspect, uScales, uProj, uBlend);
 # License
 
 Veduta is licensed under the Mozilla Public License 2.0 (MPL-2.0). See [`LICENSE`](LICENSE).
+
+---
+
+<div align="center">
+
+</> w/ <3 @ [akai_hana](https://github.com/akai-hana)
+
+</div>
