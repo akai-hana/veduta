@@ -11,24 +11,27 @@
 
 static int failures = 0;
 
-#define CHECK(condition)                                                     \
-    do {                                                                     \
-        if (!(condition)) {                                                  \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-            failures++;                                                      \
-        }                                                                    \
-    } while (0)
+static void check(int condition, const char *expr, const char *file, int line)
+{
+    if (!condition) {
+        fprintf(stderr, "FAIL %s:%d: %s\n", file, line, expr);
+        failures++;
+    }
+}
 
-#define CHECK_NEAR(a, b, tol)                                                \
-    do {                                                                     \
-        double _a = (a);                                                     \
-        double _b = (b);                                                     \
-        if (fabs(_a - _b) > (tol)) {                                         \
-            fprintf(stderr, "FAIL %s:%d: %s (%.7f) != %s (%.7f) tol %g\n",   \
-                    __FILE__, __LINE__, #a, _a, #b, _b, (double)(tol));      \
-            failures++;                                                      \
-        }                                                                    \
-    } while (0)
+static void check_near(double a, double b, double tol,
+                       const char *a_expr, const char *b_expr,
+                       const char *file, int line)
+{
+    if (fabs(a - b) > tol) {
+        fprintf(stderr, "FAIL %s:%d: %s (%.7f) != %s (%.7f) tol %g\n",
+                file, line, a_expr, a, b_expr, b, tol);
+        failures++;
+    }
+}
+
+#define CHECK(condition) check((condition) != 0, #condition, __FILE__, __LINE__)
+#define CHECK_NEAR(a, b, tol) check_near((double)(a), (double)(b), (double)(tol), #a, #b, __FILE__, __LINE__)
 
 static void test_info(void)
 {
@@ -42,6 +45,8 @@ static void test_info(void)
     CHECK(vd_projection_info_get(VD_PANINI)->flags & VD_INFO_ANTIPODE);
     CHECK(vd_projection_info_get(VD_MERCATOR)->flags & VD_INFO_SEAM);
     CHECK(vd_projection_info_get(VD_RECTILINEAR)->flags == 0u);
+    CHECK(vd_projection_info_get((vd_projection)99) ==
+          vd_projection_info_get(VD_RECTILINEAR));
 }
 
 static void test_fov(void)
@@ -243,12 +248,11 @@ static void test_clip(void)
         state = vd_project_clip(&p, 1.0f, 2.0f, -10.0f, near_plane, far_plane, clip);
         CHECK(state == VD_OK);
         if (state == VD_OK) {
-            float ray[3], ndc_x = 0.0f, ndc_y = 0.0f;
+            float ndc_x = 0.0f, ndc_y = 0.0f;
             CHECK(vd_project_direction(&p, 1.0f, 2.0f, -10.0f, &ndc_x, &ndc_y) == VD_OK);
             CHECK_NEAR(clip[0] / clip[3], ndc_x, 1e-4);
             CHECK_NEAR(clip[1] / clip[3], ndc_y, 1e-4);
             CHECK_NEAR(clip[3], 10.0, 1e-4);
-            (void)ray;
         }
 
         state = vd_project_clip(&p, 0.0f, 0.0f, 2.0f, near_plane, far_plane, clip);
@@ -257,19 +261,52 @@ static void test_clip(void)
     }
 }
 
+static void test_curvature(void)
+{
+    CHECK(vd_projector_curvature(NULL) == 0.0f);
+
+    const float aspect = 16.0f / 9.0f;
+    vd_projector rect = vd_projector_create(
+        VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 100.0f, aspect);
+    CHECK_NEAR(vd_projector_curvature(&rect), 0.0, 1e-6);
+
+    vd_projector panini = vd_projector_create(
+        VD_PANINI, VD_PANINI, 0.0f, 100.0f, aspect);
+    CHECK_NEAR(vd_projector_curvature(&panini), 1.0, 1e-6);
+
+    vd_projector blend = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.5f, 140.0f, aspect);
+    CHECK_NEAR(vd_projector_curvature(&blend), 1.5, 1e-6);
+
+    vd_projector end_a = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.0f, 140.0f, aspect);
+    CHECK_NEAR(vd_projector_curvature(&end_a), 1.0, 1e-6);
+
+    vd_projector end_b = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 1.0f, 140.0f, aspect);
+    CHECK_NEAR(vd_projector_curvature(&end_b), 2.0, 1e-6);
+}
+
 static void test_invalid(void)
 {
     float ray[3] = { 1.0f, 1.0f, 1.0f };
     CHECK(vd_screen_to_ray(NULL, 0.0f, 0.0f, ray) == VD_INVALID);
     CHECK(ray[0] == 0.0f && ray[1] == 0.0f && ray[2] == 0.0f);
+    CHECK(vd_screen_to_ray(NULL, 0.0f, 0.0f, NULL) == VD_INVALID);
 
     vd_projector p = vd_projector_auto(100.0f, 1.0f);
+    CHECK(vd_screen_to_ray(&p, 0.0f, 0.0f, NULL) == VD_INVALID);
+
     float x = 7.0f, y = 7.0f;
     CHECK(vd_project_direction(&p, 0.0f, 0.0f, 0.0f, &x, &y) == VD_INVALID);
     CHECK(x == 0.0f && y == 0.0f);
+    CHECK(vd_project_direction(&p, 0.0f, 0.0f, -1.0f, NULL, &y) == VD_INVALID);
+    CHECK(vd_project_direction(&p, 0.0f, 0.0f, -1.0f, &x, NULL) == VD_INVALID);
 
     float clip[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     CHECK(vd_project_clip(NULL, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, clip) == VD_INVALID);
+    CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, NULL) == VD_INVALID);
+    CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 0.1f, clip) == VD_INVALID);
 }
 
 static void test_glsl(void)
@@ -291,6 +328,7 @@ int main(void)
     test_scales();
     test_roundtrips();
     test_auto_curve();
+    test_curvature();
     test_direct_support();
     test_clip();
     test_invalid();
