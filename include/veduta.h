@@ -54,18 +54,20 @@ typedef enum vd_status {
 #define VD_INFO_ANTIPODE 2u  /* singular opposite the view axis */
 #define VD_INFO_POLES 4u     /* vertical poles reach infinity or pinch */
 
-/* Tessellation hint: relative curvature of a flat surface under the lens.
- * Rectilinear is 0; higher values want denser subdivision near the camera.
- * This is a hint, not a required mesh resolution. */
+/* Auto lens curve breakpoints, in degrees of horizontal FOV. */
 #define VD_AUTO_RECTILINEAR_MAX_HFOV 90.0f
 #define VD_AUTO_PANINI_MAX_HFOV 160.0f
 #define VD_AUTO_MERCATOR_MAX_HFOV 300.0f
 
+/* Projection metadata. `curvature` is a tessellation hint: relative
+ * curvature of a flat surface under the lens, 0 for rectilinear; higher
+ * values want denser subdivision near the camera. It is not a required
+ * mesh resolution. */
 typedef struct vd_projection_info {
     const char *name;
-    float max_hfov_deg;
-    float curvature;
-    unsigned flags;
+    float max_hfov_deg; /* supported horizontal FOV ceiling, in degrees */
+    float curvature;    /* tessellation hint; 0 for rectilinear */
+    unsigned flags;     /* VD_INFO_* bits */
 } vd_projection_info;
 
 /* Description of a projection. Never returns NULL for a valid enum value. */
@@ -100,10 +102,12 @@ typedef struct vd_projector {
     float scale[4];
 } vd_projector;
 
-/* Resolve a projector from a lens configuration. */
+/* Resolve a projector from a lens configuration. A NULL lens resolves the
+ * auto curve at 90 degrees horizontal FOV. */
 vd_projector vd_projector_init(const vd_lens_config *lens, float aspect);
 
-/* Build a projector directly from two projections and a blend weight. */
+/* Build a projector directly from two projections and a blend weight.
+ * Invalid projection values fall back to rectilinear; blend is clamped. */
 vd_projector vd_projector_create(
     vd_projection projection_a,
     vd_projection projection_b,

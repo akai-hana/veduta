@@ -138,6 +138,12 @@ static void test_roundtrips(void)
             check_roundtrip(p, blend_points[j][0], blend_points[j][1], 2e-3f);
         }
     }
+
+    /* A blend endpoint uses only its active projection, even when the other
+     * projection's domain does not cover the sample. */
+    vd_projector endpoint = vd_projector_create(
+        VD_EQUIRECTANGULAR, VD_RECTILINEAR, 1.0f, 90.0f, 0.001f);
+    check_roundtrip(endpoint, 0.0f, 0.5f, 2e-3f);
 }
 
 static void test_auto_curve(void)
@@ -177,6 +183,13 @@ static void test_auto_curve(void)
     CHECK(manual.projection_a == VD_MERCATOR);
     CHECK(manual.projection_b == VD_PANINI);
     CHECK_NEAR(manual.blend, 1.0, 1e-6);
+
+    /* A NULL lens resolves the auto curve at 90 degrees. */
+    vd_projector fallback = vd_projector_init(NULL, aspect);
+    vd_projector auto_90 = vd_projector_auto(90.0f, aspect);
+    CHECK(fallback.projection_a == auto_90.projection_a);
+    CHECK(fallback.projection_b == auto_90.projection_b);
+    CHECK_NEAR(fallback.blend, auto_90.blend, 1e-6);
 }
 
 static void test_direct_support(void)
@@ -307,6 +320,12 @@ static void test_invalid(void)
     CHECK(vd_project_clip(NULL, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, clip) == VD_INVALID);
     CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, NULL) == VD_INVALID);
     CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 0.1f, clip) == VD_INVALID);
+
+    /* Invalid projection enums fall back to rectilinear. */
+    vd_projector fallback = vd_projector_create(
+        (vd_projection)99, (vd_projection)-1, 0.0f, 90.0f, 1.0f);
+    CHECK(fallback.projection_a == VD_RECTILINEAR);
+    CHECK(fallback.projection_b == VD_RECTILINEAR);
 }
 
 static void test_glsl(void)

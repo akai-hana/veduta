@@ -2,19 +2,28 @@
 //! Thin Zig binding for Veduta.
 //!
 //! The C library is compiled as part of this module, so importing `veduta` is
-//! enough; consumers also need to link libc and libm.
+//! enough; the module also requests libc and libm. The translated C API remains
+//! available as `c`.
 
 const std = @import("std");
 
+/// Translated C API (`vd_*` functions, types, and constants).
 pub const c = @import("veduta_c");
 
+/// Projection kinds; values match the GLSL `ivec2 projections` indices.
 pub const Projection = c.vd_projection;
+/// Lens resolution modes.
 pub const LensMode = c.vd_lens_mode;
+/// Status codes returned by mapping functions.
 pub const Status = c.vd_status;
+/// Lens settings resolved by `c.vd_projector_init`.
 pub const LensConfig = c.vd_lens_config;
+/// Resolved projection state, cheap to copy and reuse.
 pub const Projector = c.vd_projector;
+/// Projection metadata from `c.vd_projection_info_get`.
 pub const ProjectionInfo = c.vd_projection_info;
 
+// Convenience aliases for the translated enums.
 pub const rectilinear: Projection = c.VD_RECTILINEAR;
 pub const panini: Projection = c.VD_PANINI;
 pub const stereographic: Projection = c.VD_STEREOGRAPHIC;

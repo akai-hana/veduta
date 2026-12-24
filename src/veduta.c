@@ -8,12 +8,9 @@
 #include <math.h>
 #include <stddef.h>
 
-#ifndef VD_PI
-#define VD_PI 3.14159265358979323846
-#endif
-
-#define VD_DEG2RAD (float)(VD_PI / 180.0)
-#define VD_RAD2DEG (float)(180.0 / VD_PI)
+#define VD_PI 3.14159265358979323846f
+#define VD_DEG2RAD (VD_PI / 180.0f)
+#define VD_RAD2DEG (180.0f / VD_PI)
 #define VD_EPS 1e-6f
 #define VD_MIN_FOV_DEG 1.0f
 #define VD_MAX_FOV_DEG 178.0f
@@ -44,7 +41,8 @@ static int valid_projection(vd_projection projection)
     return (int)projection >= 0 && projection < VD_PROJECTION_COUNT;
 }
 
-static float scale_index(const vd_projector *projector, vd_projection projection)
+/* Look up the precomputed scale stored for one projection slot. */
+static float projector_scale_for(const vd_projector *projector, vd_projection projection)
 {
     switch (projection) {
     case VD_RECTILINEAR: return projector->scale[0];
@@ -78,29 +76,20 @@ float vd_vfov_to_hfov(float vfov_deg, float aspect)
 
 float vd_projection_scale(vd_projection projection, float hfov_deg)
 {
+    const vd_projection_info *info = vd_projection_info_get(projection);
+    float f = fminf(hfov_deg, info->max_hfov_deg) * VD_DEG2RAD;
+
     switch (projection) {
-    case VD_RECTILINEAR: {
-        float f = fminf(hfov_deg, 178.0f) * VD_DEG2RAD;
-        return tanf(f * 0.5f);
-    }
-    case VD_PANINI: {
-        float f = fminf(hfov_deg, 358.0f) * VD_DEG2RAD;
-        float half = f * 0.5f;
-        return 2.0f * sinf(half) / (1.0f + cosf(half));
-    }
-    case VD_STEREOGRAPHIC: {
-        float f = fminf(hfov_deg, 358.0f) * VD_DEG2RAD;
+    case VD_PANINI:
+        return 2.0f * tanf(f * 0.25f);
+    case VD_STEREOGRAPHIC:
         return tanf(f * 0.25f);
-    }
     case VD_MERCATOR:
-    case VD_EQUIRECTANGULAR: {
-        float f = fminf(hfov_deg, 360.0f) * VD_DEG2RAD;
+    case VD_EQUIRECTANGULAR:
         return f * 0.5f;
-    }
-    default: {
-        float f = fminf(hfov_deg, 178.0f) * VD_DEG2RAD;
+    case VD_RECTILINEAR:
+    default:
         return tanf(f * 0.5f);
-    }
     }
 }
 
@@ -137,7 +126,9 @@ vd_projector vd_projector_create(
     return make_projector(projection_a, projection_b, blend, hfov_deg, aspect);
 }
 
-static float parabola(float linear)
+/* Eases the blend weight from 0 at segment start (linear == 0) to 1 at
+ * segment end (linear == 1). */
+static float auto_blend_weight(float linear)
 {
     float centered = linear - 1.0f;
     return 1.0f - centered * centered;
@@ -149,14 +140,14 @@ vd_projector vd_projector_auto(float hfov_deg, float aspect)
         return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, hfov_deg, aspect);
     }
     if (hfov_deg < VD_AUTO_PANINI_MAX_HFOV) {
-        float linear = (hfov_deg - VD_AUTO_RECTILINEAR_MAX_HFOV) /
+        float t = (hfov_deg - VD_AUTO_RECTILINEAR_MAX_HFOV) /
             (VD_AUTO_PANINI_MAX_HFOV - VD_AUTO_RECTILINEAR_MAX_HFOV);
-        return make_projector(VD_RECTILINEAR, VD_PANINI, parabola(linear), hfov_deg, aspect);
+        return make_projector(VD_RECTILINEAR, VD_PANINI, auto_blend_weight(t), hfov_deg, aspect);
     }
     if (hfov_deg < VD_AUTO_MERCATOR_MAX_HFOV) {
-        float linear = (hfov_deg - VD_AUTO_PANINI_MAX_HFOV) /
+        float t = (hfov_deg - VD_AUTO_PANINI_MAX_HFOV) /
             (VD_AUTO_MERCATOR_MAX_HFOV - VD_AUTO_PANINI_MAX_HFOV);
-        return make_projector(VD_PANINI, VD_MERCATOR, parabola(linear), hfov_deg, aspect);
+        return make_projector(VD_PANINI, VD_MERCATOR, auto_blend_weight(t), hfov_deg, aspect);
     }
     return make_projector(VD_MERCATOR, VD_MERCATOR, 0.0f, hfov_deg, aspect);
 }
@@ -166,8 +157,6 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
     if (lens == NULL) return vd_projector_auto(90.0f, aspect);
 
     switch (lens->mode) {
-    case VD_LENS_OFF:
-        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, lens->fov_deg, aspect);
     case VD_LENS_AUTO:
         return vd_projector_auto(lens->fov_deg, aspect);
     case VD_LENS_MANUAL:
@@ -177,6 +166,7 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
             lens->blend,
             lens->fov_deg,
             aspect);
+    case VD_LENS_OFF:
     default:
         return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, lens->fov_deg, aspect);
     }
@@ -185,19 +175,19 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
 float vd_projector_curvature(const vd_projector *projector)
 {
     if (projector == NULL) return 0.0f;
-    float a = vd_projection_info_get(projector->projection_a)->curvature;
-    float b = vd_projection_info_get(projector->projection_b)->curvature;
+    float curvature_a = vd_projection_info_get(projector->projection_a)->curvature;
+    float curvature_b = vd_projection_info_get(projector->projection_b)->curvature;
     if (projector->blend <= 0.0f || projector->projection_a == projector->projection_b) {
-        return a;
+        return curvature_a;
     }
-    if (projector->blend >= 1.0f) return b;
-    return a + (b - a) * projector->blend;
+    if (projector->blend >= 1.0f) return curvature_b;
+    return curvature_a + (curvature_b - curvature_a) * projector->blend;
 }
 
 /*
- * Inverse mapping in forward-positive coordinates (x right, y up, z forward).
- * This matches the old Flex FOV formulas and keeps the forward inversion
- * simple. Returns 0 when the projection is outside its domain.
+ * Inverse mapping for one projection. Input c is unscaled display coordinates
+ * and output is a forward-positive (x right, y up, z forward) unnormalized
+ * ray. Returns 0 when the projection is outside its domain.
  */
 static int inverse_component(
     vd_projection projection,
@@ -249,7 +239,7 @@ static int inverse_component(
     case VD_EQUIRECTANGULAR: {
         float lon = cx * scale;
         float lat = cy * scale;
-        if (fabsf(lon) > (float)VD_PI || fabsf(lat) > (float)(VD_PI * 0.5)) {
+        if (fabsf(lon) > VD_PI || fabsf(lat) > VD_PI * 0.5f) {
             out[0] = out[1] = out[2] = 0.0f;
             return 0;
         }
@@ -265,34 +255,32 @@ static int inverse_component(
     }
 }
 
+/* Unnormalized inverse mapping for the projector's resolved projection or
+ * blend. Output is a forward-positive ray. Returns 0 when out of domain. */
 static int mix_ray_fwd(
     const vd_projector *projector,
-    vd_projection a,
-    vd_projection b,
-    float blend,
     float cx,
     float cy,
     float out[3])
 {
-    float ra[3];
-    if (!inverse_component(a, cx, cy, scale_index(projector, a), ra)) return 0;
+    vd_projection a = projector->projection_a;
+    vd_projection b = projector->projection_b;
+    float blend = projector->blend;
+
     if (blend <= 0.0f || a == b) {
-        out[0] = ra[0];
-        out[1] = ra[1];
-        out[2] = ra[2];
-        return 1;
+        return inverse_component(a, cx, cy, projector_scale_for(projector, a), out);
     }
-    float rb[3];
-    if (!inverse_component(b, cx, cy, scale_index(projector, b), rb)) return 0;
     if (blend >= 1.0f) {
-        out[0] = rb[0];
-        out[1] = rb[1];
-        out[2] = rb[2];
-        return 1;
+        return inverse_component(b, cx, cy, projector_scale_for(projector, b), out);
     }
-    out[0] = ra[0] + (rb[0] - ra[0]) * blend;
-    out[1] = ra[1] + (rb[1] - ra[1]) * blend;
-    out[2] = ra[2] + (rb[2] - ra[2]) * blend;
+
+    float ra[3];
+    float rb[3];
+    if (!inverse_component(a, cx, cy, projector_scale_for(projector, a), ra)) return 0;
+    if (!inverse_component(b, cx, cy, projector_scale_for(projector, b), rb)) return 0;
+    for (int i = 0; i < 3; i++) {
+        out[i] = ra[i] + (rb[i] - ra[i]) * blend;
+    }
     return 1;
 }
 
@@ -309,14 +297,7 @@ vd_status vd_screen_to_ray(
     float cx = ndc_x;
     float cy = ndc_y / sanitize_aspect(projector->aspect);
     float ray[3];
-    if (!mix_ray_fwd(
-            projector,
-            projector->projection_a,
-            projector->projection_b,
-            projector->blend,
-            cx,
-            cy,
-            ray)) {
+    if (!mix_ray_fwd(projector, cx, cy, ray)) {
         return VD_INVALID;
     }
 
@@ -343,51 +324,51 @@ static vd_status forward_component(
     float *out_cx,
     float *out_cy)
 {
-    float X = x;
-    float Y = y;
-    float Z = -z;
-    float len2 = X * X + Y * Y + Z * Z;
+    float px = x;
+    float py = y;
+    float pz = -z;
+    float len2 = px * px + py * py + pz * pz;
     if (len2 < VD_EPS * VD_EPS) return VD_INVALID;
 
     switch (projection) {
     case VD_RECTILINEAR: {
-        if (Z <= VD_EPS) return VD_BEHIND;
+        if (pz <= VD_EPS) return VD_BEHIND;
         float s = projector->scale[0];
-        *out_cx = (X / Z) / s;
-        *out_cy = (Y / Z) / s;
+        *out_cx = (px / pz) / s;
+        *out_cy = (py / pz) / s;
         return VD_OK;
     }
     case VD_PANINI: {
-        float R = sqrtf(X * X + Z * Z);
-        float den = R + Z;
+        float r = sqrtf(px * px + pz * pz);
+        float den = r + pz;
         if (den <= VD_EPS) return VD_INVALID;
         float s = projector->scale[1];
-        *out_cx = (2.0f * X / den) / s;
-        *out_cy = (2.0f * Y / den) / s;
+        *out_cx = (2.0f * px / den) / s;
+        *out_cy = (2.0f * py / den) / s;
         return VD_OK;
     }
     case VD_STEREOGRAPHIC: {
         float len = sqrtf(len2);
-        float den = len + Z;
+        float den = len + pz;
         if (den <= VD_EPS) return VD_INVALID;
         float s = projector->scale[2];
-        *out_cx = (X / den) / s;
-        *out_cy = (Y / den) / s;
+        *out_cx = (px / den) / s;
+        *out_cy = (py / den) / s;
         return VD_OK;
     }
     case VD_MERCATOR: {
-        float R = sqrtf(X * X + Z * Z);
-        if (R <= VD_EPS * sqrtf(len2)) return VD_INVALID;
+        float r = sqrtf(px * px + pz * pz);
+        if (r <= VD_EPS * sqrtf(len2)) return VD_INVALID;
         float s = projector->scale[3];
-        *out_cx = atan2f(X, Z) / s;
-        *out_cy = asinhf(Y / R) / s;
+        *out_cx = atan2f(px, pz) / s;
+        *out_cy = asinhf(py / r) / s;
         return VD_OK;
     }
     case VD_EQUIRECTANGULAR: {
-        float R = sqrtf(X * X + Z * Z);
+        float r = sqrtf(px * px + pz * pz);
         float s = projector->scale[3];
-        *out_cx = atan2f(X, Z) / s;
-        *out_cy = atan2f(Y, R) / s;
+        *out_cx = atan2f(px, pz) / s;
+        *out_cy = atan2f(py, r) / s;
         return VD_OK;
     }
     default:
@@ -395,13 +376,13 @@ static vd_status forward_component(
     }
 }
 
+/* Build an orthonormal basis (u, v) perpendicular to the unit vector t. */
 static void tangent_basis(const float t[3], float u[3], float v[3])
 {
-    float h[3];
-    if (fabsf(t[2]) < 0.9f) {
-        h[0] = 0.0f; h[1] = 0.0f; h[2] = 1.0f;
-    } else {
-        h[0] = 1.0f; h[1] = 0.0f; h[2] = 0.0f;
+    float h[3] = { 0.0f, 0.0f, 1.0f };
+    if (fabsf(t[2]) >= 0.9f) {
+        h[0] = 1.0f;
+        h[2] = 0.0f;
     }
     /* u = normalize(cross(t, h)) */
     float ux = t[1] * h[2] - t[2] * h[1];
@@ -439,7 +420,6 @@ static vd_status forward_blend(
 
     vd_projection a = projector->projection_a;
     vd_projection b = projector->projection_b;
-    float blend = projector->blend;
 
     /* Target in forward-positive coordinates. */
     float t[3] = { x / len, y / len, -z / len };
@@ -451,20 +431,20 @@ static vd_status forward_blend(
     vd_status init_status = forward_component(projector, a, x, y, z, &c_x, &c_y);
     if (init_status != VD_OK) {
         init_status = forward_component(projector, b, x, y, z, &c_x, &c_y);
-        if (init_status != VD_OK) return init_status;
     }
+    if (init_status != VD_OK) return init_status;
 
     const float eps = 1e-3f;
     for (int iteration = 0; iteration < 8; iteration++) {
         float f0[3];
-        if (!mix_ray_fwd(projector, a, b, blend, c_x, c_y, f0)) return VD_INVALID;
+        if (!mix_ray_fwd(projector, c_x, c_y, f0)) return VD_INVALID;
         float r0 = dot3(f0, u);
         float r1 = dot3(f0, v);
         if (fabsf(r0) + fabsf(r1) < 1e-7f) break;
 
         float fx[3], fy[3];
-        if (!mix_ray_fwd(projector, a, b, blend, c_x + eps, c_y, fx)) return VD_INVALID;
-        if (!mix_ray_fwd(projector, a, b, blend, c_x, c_y + eps, fy)) return VD_INVALID;
+        if (!mix_ray_fwd(projector, c_x + eps, c_y, fx)) return VD_INVALID;
+        if (!mix_ray_fwd(projector, c_x, c_y + eps, fy)) return VD_INVALID;
 
         float j00 = (dot3(fx, u) - r0) / eps;
         float j10 = (dot3(fx, v) - r1) / eps;
@@ -486,13 +466,31 @@ static vd_status forward_blend(
     }
 
     float check[3];
-    if (!mix_ray_fwd(projector, a, b, blend, c_x, c_y, check)) return VD_INVALID;
+    if (!mix_ray_fwd(projector, c_x, c_y, check)) return VD_INVALID;
     float res = fabsf(dot3(check, u)) + fabsf(dot3(check, v));
     if (res > 1e-3f) return VD_INVALID;
 
     *out_cx = c_x;
     *out_cy = c_y;
     return VD_OK;
+}
+
+/* Forward mapping through the resolved projection or blend. */
+static vd_status forward_selected(
+    const vd_projector *projector,
+    float x,
+    float y,
+    float z,
+    float *out_cx,
+    float *out_cy)
+{
+    if (projector->blend <= 0.0f || projector->projection_a == projector->projection_b) {
+        return forward_component(projector, projector->projection_a, x, y, z, out_cx, out_cy);
+    }
+    if (projector->blend >= 1.0f) {
+        return forward_component(projector, projector->projection_b, x, y, z, out_cx, out_cy);
+    }
+    return forward_blend(projector, x, y, z, out_cx, out_cy);
 }
 
 vd_status vd_project_direction(
@@ -507,15 +505,8 @@ vd_status vd_project_direction(
     if (out_ndc_y != NULL) *out_ndc_y = 0.0f;
     if (projector == NULL || out_ndc_x == NULL || out_ndc_y == NULL) return VD_INVALID;
 
-    vd_status status;
     float cx, cy;
-    if (projector->blend <= 0.0f || projector->projection_a == projector->projection_b) {
-        status = forward_component(projector, projector->projection_a, x, y, z, &cx, &cy);
-    } else if (projector->blend >= 1.0f) {
-        status = forward_component(projector, projector->projection_b, x, y, z, &cx, &cy);
-    } else {
-        status = forward_blend(projector, x, y, z, &cx, &cy);
-    }
+    vd_status status = forward_selected(projector, x, y, z, &cx, &cy);
     if (status != VD_OK) return status;
 
     *out_ndc_x = cx;
@@ -542,13 +533,14 @@ vd_status vd_project_clip(
     vd_status status = vd_project_direction(projector, view_x, view_y, view_z, &ndc_x, &ndc_y);
     if (status != VD_OK) return status;
 
-    float fn = far_plane + near_plane;
-    float fm = far_plane - near_plane;
-    if (fabsf(fm) < VD_EPS) return VD_INVALID;
+    float far_plus_near = far_plane + near_plane;
+    float far_minus_near = far_plane - near_plane;
+    if (fabsf(far_minus_near) < VD_EPS) return VD_INVALID;
 
     out_clip_xyzw[0] = ndc_x * depth;
     out_clip_xyzw[1] = ndc_y * depth;
-    out_clip_xyzw[2] = depth * (fn / fm) - (2.0f * far_plane * near_plane) / fm;
+    out_clip_xyzw[2] = depth * (far_plus_near / far_minus_near) -
+        (2.0f * far_plane * near_plane) / far_minus_near;
     out_clip_xyzw[3] = depth;
     return VD_OK;
 }

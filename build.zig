@@ -4,6 +4,15 @@ const std = @import("std");
 const c_flags = &.{ "-std=c99", "-Wall", "-Wextra" };
 const c_sources = &.{ "src/veduta.c", "src/veduta_glsl.c" };
 
+/// Attach Veduta's C sources, public include path, and libm (when needed).
+fn addVedutaC(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    module.addIncludePath(b.path("include"));
+    module.addCSourceFiles(.{ .files = c_sources, .flags = c_flags });
+    if (target.result.os.tag != .windows) {
+        module.linkSystemLibrary("m", .{});
+    }
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -25,11 +34,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     mod.addImport("veduta_c", c_mod);
-    mod.addIncludePath(b.path("include"));
-    mod.addCSourceFiles(.{ .files = c_sources, .flags = c_flags });
-    if (target.result.os.tag != .windows) {
-        mod.linkSystemLibrary("m", .{});
-    }
+    addVedutaC(b, mod, target);
 
     // Static C library for non-Zig consumers / installation.
     const lib_mod = b.createModule(.{
@@ -37,11 +42,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    lib_mod.addIncludePath(b.path("include"));
-    lib_mod.addCSourceFiles(.{ .files = c_sources, .flags = c_flags });
-    if (target.result.os.tag != .windows) {
-        lib_mod.linkSystemLibrary("m", .{});
-    }
+    addVedutaC(b, lib_mod, target);
     const lib = b.addLibrary(.{
         .name = "veduta",
         .linkage = .static,
@@ -70,14 +71,11 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    c_tests.root_module.addIncludePath(b.path("include"));
+    addVedutaC(b, c_tests.root_module, target);
     c_tests.root_module.addCSourceFiles(.{
-        .files = &.{ "src/veduta.c", "src/veduta_glsl.c", "tests/test_veduta.c" },
+        .files = &.{"tests/test_veduta.c"},
         .flags = c_flags,
     });
-    if (target.result.os.tag != .windows) {
-        c_tests.root_module.linkSystemLibrary("m", .{});
-    }
     const run_c_tests = b.addRunArtifact(c_tests);
 
     const test_step = b.step("test", "Run C and Zig tests");
