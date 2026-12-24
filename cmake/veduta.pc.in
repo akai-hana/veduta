@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+prefix=@VEDUTA_PC_PREFIX_VALUE@
+exec_prefix=${prefix}
+libdir=@VEDUTA_PC_LIBDIR_VALUE@
+includedir=@VEDUTA_PC_INCLUDEDIR_VALUE@
+
+Name: veduta
+Description: Nonlinear camera projections for real-time graphics
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lveduta
+Libs.private: @VEDUTA_PC_PRIVATE_LIBS@
+Cflags: -I${includedir}

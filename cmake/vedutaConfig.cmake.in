@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/vedutaTargets.cmake")
+check_required_components(veduta)

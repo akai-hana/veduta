@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 const std = @import("std");
 
-const c_flags = &.{ "-std=c99", "-Wall", "-Wextra" };
+const c_flags = &.{
+    "-std=c99",
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-Woverlength-strings",
+};
 const c_sources = &.{ "src/veduta.c", "src/veduta_glsl.c" };
 
 /// Attach Veduta's C sources, public include path, and libm (when needed).
@@ -78,7 +84,18 @@ pub fn build(b: *std.Build) void {
     });
     const run_c_tests = b.addRunArtifact(c_tests);
 
-    const test_step = b.step("test", "Run C and Zig tests");
+    // Cross-file version consistency check.
+    const run_version_check = b.addSystemCommand(&.{"sh"});
+    run_version_check.addFileArg(b.path("tests/test_version.sh"));
+
+    // Validate the embedded GLSL snippets when glslangValidator is available.
+    const run_glsl_check = b.addSystemCommand(&.{"sh"});
+    run_glsl_check.addFileArg(b.path("tests/test_glsl.sh"));
+    run_glsl_check.addArtifactArg(c_tests);
+
+    const test_step = b.step("test", "Run C, Zig, version, and GLSL tests");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
+    test_step.dependOn(&run_version_check.step);
+    test_step.dependOn(&run_glsl_check.step);
 }

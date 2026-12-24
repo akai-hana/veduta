@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cmake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GLSL validator
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Sanitizer tests
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DVEDUTA_ENABLE_SANITIZERS=ON
+          cmake --build build-san --parallel
+          ctest --test-dir build-san --output-on-failure
+
+  zig:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install GLSL validator
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Test
+        run: zig build test
+      - name: Build
+        run: zig build

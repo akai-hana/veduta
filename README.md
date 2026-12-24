@@ -14,6 +14,7 @@
 - [Introduction](#introduction)
   - [Features](#features)
   - [Conventions](#conventions)
+  - [Sanitization and statuses](#sanitization-and-statuses)
 - [Build](#build)
   - [C / CMake](#c--cmake)
   - [Zig](#zig)
@@ -28,23 +29,23 @@
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections. It provides CPU projection math and matching GLSL 330 snippets for rectilinear, Panini, stereographic, Mercator, and equirectangular projections, with smooth blending between any two. It has no renderer backend and no ray tracing: you can rasterize geometry directly at native resolution through the vertex stage, or fall back to an inverse-ray warp when the lens sees behind the camera.
 
-The API is plain C structs and functions with no allocation or global state, so it is easy to wrap from other languages. A thin Zig binding is included.
+The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata), so it is easy to wrap from other languages. A thin Zig binding is included.
 
 ## Features
 
 - Rectilinear, Panini, stereographic, Mercator, and equirectangular projections.
 - Lens modes:
   - `VD_LENS_OFF`: plain rectilinear.
-  - `VD_LENS_AUTO`: Dynamic FOV curve (inspired by [Flex FOV](https://github.com/shaunlebron/flex-fov)), based on horizontal FOV in degrees:
-    - <90: rectilinear,
-    - 90-160: rectilinear to Panini blend,
-    - 160-300: Panini to Mercator blend,
-    - \>300: Mercator.
+  - `VD_LENS_AUTO`: dynamic FOV curve (inspired by [Flex FOV](https://github.com/shaunlebron/flex-fov)), based on horizontal FOV in degrees. Each segment uses smoothstep easing, so blend value and slope are continuous at the breakpoints:
+    - `< 90`: rectilinear,
+    - `[90, 160)`: rectilinear to Panini blend,
+    - `[160, 300)`: Panini to Mercator blend,
+    - `>= 300`: Mercator.
   - `VD_LENS_MANUAL`: any projection pair with a blend weight.
-- Projector setup: `vd_projector_init` resolves a projector from a lens config, `vd_projector_create` builds one from two projections and a blend weight, and `vd_projector_auto` builds one for the dynamic FOV curve.
-- `vd_projection_info_get` returns a projection's name, maximum horizontal FOV, curvature hint, and domain flags (seam, antipode singularity, poles).
-- Closed-form inverse mapping (display NDC to ray, `vd_screen_to_ray`) and forward mapping (direction to display NDC, `vd_project_direction`); blended pairs use a short 2D Newton solve.
-- View-space clip projection (`vd_project_clip`) for the direct vertex path.
+- Projector setup: `vd_projector_init` resolves a projector from a lens config, `vd_projector_create` builds one from two projections and a blend weight, and `vd_projector_auto` builds one for the dynamic FOV curve. Constructors sanitize all inputs and never return NaN or Inf.
+- `vd_projection_info_get` returns a static-lifetime projection's name, maximum horizontal FOV, curvature hint, and domain flags (seam, antipode singularity, poles).
+- Closed-form inverse mapping (display NDC to unit camera-local ray, `vd_screen_to_ray`) and forward mapping (direction to display NDC, `vd_project_direction`); blended pairs use a short 2D Newton solve. Invalid domains, singularities, and non-finite results fail with a documented status instead of propagating NaN.
+- View-space clip projection (`vd_project_clip`) for the direct vertex path, with near/far validation and standard OpenGL depth.
 - `vd_projector_direct_supported` reports whether a lens is safe to rasterize directly over the display:
   - the resolved projection is purely rectilinear,
   - every sampled display ray points clearly forward, and
@@ -52,7 +53,7 @@ The API is plain C structs and functions with no allocation or global state, so 
 - GLSL 330 source snippets:
   - `vd_glsl_ray()`: inverse mapping (`vd_screen_to_ray`), plus internal inverse helpers used by forward blending.
   - `vd_glsl_direct()`: forward mapping (`vd_forward_ndc`, `vd_direct_clip`). Requires `vd_glsl_ray()` first.
-- FOV helpers: `vd_hfov_to_vfov` and `vd_vfov_to_hfov` convert between horizontal and vertical FOV; `vd_projection_scale` returns a projection's scale for a given FOV. `vd_projector` stores these scales for the GLSL snippets.
+- FOV helpers: `vd_hfov_to_vfov` and `vd_vfov_to_hfov` convert between horizontal and vertical FOV. These are rectilinear pinhole conversions, not general nonlinear-projection FOV helpers; `vd_projection_scale` returns a projection's scale for a given FOV. `vd_projector` stores these scales for the GLSL snippets.
 
 ## Conventions
 
@@ -61,6 +62,31 @@ The API is plain C structs and functions with no allocation or global state, so 
 - FOV means the display's horizontal field of view, in degrees. The vertical NDC extent follows the projector's display aspect ratio, so the same horizontal FOV maps consistently at any window shape.
 - The GLSL `scales` vector is `(rectilinear, panini, stereographic, linear)`, from `vd_projector.scale`. Mercator and equirectangular share the linear scale.
 - Projection enum values match the GLSL `ivec2 projections` indices: `0` rectilinear, `1` Panini, `2` stereographic, `3` Mercator, `4` equirectangular.
+- Forward mapping ignores direction magnitude: any finite nonzero direction maps the same as its normalized unit vector, including tiny and huge magnitudes.
+- Curvature is a relative tessellation hint (0 for rectilinear; higher values want denser subdivision near the camera), not a required mesh resolution.
+
+## Sanitization and statuses
+
+Constructors never return an invalid projector:
+
+| Input | Sanitization |
+| --- | --- |
+| Horizontal FOV | NaN becomes `90`; finite values clamp to `[VD_MIN_HFOV_DEG, VD_MAX_HFOV_DEG]` = `[1, 360]`. |
+| Aspect | NaN becomes `VD_MIN_ASPECT`; finite values clamp to `[VD_MIN_ASPECT, VD_MAX_ASPECT]` = `[0.001, 1000]`. |
+| Blend | NaN becomes `0`; infinities clamp to `0` or `1`; finite values clamp to `[0, 1]`. |
+| Projection enum | Invalid values fall back to `VD_RECTILINEAR`. |
+| Lens mode | Invalid values fall back to `VD_LENS_OFF`. |
+
+Mapping functions validate the projector again, so a manually mutated projector with non-finite/out-of-range fields (`blend`, `hfov_deg`, `aspect`, invalid projection indices) or any scale that is non-finite or `< 1e-6` returns `VD_INVALID` and zeroes its outputs. `vd_projector_curvature` returns `0` and `vd_projector_direct_supported` returns `0` for malformed projectors.
+
+The FOV conversion helpers are rectilinear-only, sanitize the aspect as above, clamp inputs and outputs to `[1, 178]` degrees, and replace NaN angles with `90` degrees. `vd_projection_scale` sanitizes the FOV, clamps it to the projection's maximum supported FOV, and always returns a finite positive scale.
+
+Status semantics:
+
+- `vd_screen_to_ray` returns only `VD_OK` or `VD_INVALID`. On `VD_INVALID` (bad projector, non-finite NDC, out-of-domain/seam/pole/overflow sample, or degenerate ray), the output ray is zeroed. Exhausted Mercator `sinh` and huge NDC values fail cleanly rather than returning NaN. Equirectangular longitude is numerically ambiguous at the exact poles.
+- `vd_project_direction` returns `VD_OK`, `VD_BEHIND` for a pure rectilinear direction at or behind the camera, or `VD_INVALID` for zero/non-finite directions, malformed projectors, pure nonlinear singularities (such as the Panini/stereographic antipode or Mercator poles), or a failed blended solve. On any non-OK status both outputs are zeroed.
+- `vd_project_clip` requires finite `near_plane > 0` and `far_plane > near_plane`; invalid planes or points return `VD_INVALID`. Points with `-view_z <= 0` return `VD_BEHIND`. Output is standard OpenGL clip space with depth NDC in `[-1, 1]`; on non-OK all four components are zeroed. For nonlinear projections the x/y mapping is not projective across a triangle, so tessellate geometry finely; the depth formula remains standard.
+- Output buffers must not alias input values.
 
 ---
 
@@ -74,26 +100,41 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise that check reports a skip). Set `GLSLANG_VALIDATOR` to select a specific validator executable.
+
 Or compile directly:
 
 ```sh
 cc -std=c99 -O2 -Iinclude src/veduta.c src/veduta_glsl.c your_app.c -lm
 ```
 
-Install with CMake:
+Install and consume with CMake:
 
 ```sh
 cmake --install build --prefix /usr/local
 ```
 
+The install includes the static library, public header, CMake package (`vedutaConfig.cmake` exporting `veduta::veduta`), and a relocatable `veduta.pc` for pkg-config:
+
+```cmake
+find_package(veduta CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE veduta::veduta)
+```
+
+```sh
+cc app.c $(pkg-config --cflags --libs --static veduta) -o app
+```
+
 ## Zig
 
-Run the C and Zig tests, then build the static library and its header into `zig-out/`:
+Veduta requires Zig `0.17.1` or newer. Run the full test step (C tests, Zig tests, version consistency, and GLSL validation when available), then build the static library and header into `zig-out/`:
 
 ```sh
 zig build test
 zig build
 ```
+
+`zig build` by itself builds and installs the library/header; `zig build test` is the separate test step.
 
 Add Veduta to a Zig project (`build.zig.zon`):
 
@@ -118,7 +159,7 @@ const veduta_dep = b.dependency("veduta", .{
 exe.root_module.addImport("veduta", veduta_dep.module("veduta"));
 ```
 
-The `veduta` module bundles the C sources and exposes the translated C API as `@import("veduta").c`, plus `glslRay()` / `glslDirect()` helpers. The consuming executable needs libc (and libm on non-Windows targets, which the module requests automatically).
+The `veduta` module bundles the C sources and exposes the translated C API as `@import("veduta").c`, convenience enum/flag/version constants, plus `glslRay()` / `glslDirect()` helpers returning null-terminated slices. The consuming executable needs libc (and libm on non-Windows targets, which the module requests automatically).
 
 ---
 
@@ -144,12 +185,22 @@ vd_projector proj = vd_projector_init(&lens, aspect);
 /* Inverse warp fallback: display pixel -> camera-local ray. */
 float ray[3];
 if (vd_screen_to_ray(&proj, ndc_x, ndc_y, ray) == VD_OK) {
-    /* ray points from the camera through that display pixel */
+    /* ray is a unit vector from the camera through that display pixel. */
+} else {
+    /* Invalid projector/input or outside the map domain: ray was zeroed. */
 }
 
 /* Forward mapping: camera-local direction -> display NDC. */
 float out_x, out_y;
-vd_project_direction(&proj, dir_x, dir_y, dir_z, &out_x, &out_y);
+vd_status status = vd_project_direction(
+    &proj, dir_x, dir_y, dir_z, &out_x, &out_y);
+if (status == VD_OK) {
+    /* out_x/out_y are display NDC. */
+} else if (status == VD_BEHIND) {
+    /* Pure rectilinear direction at/behind the camera; outputs were zeroed. */
+} else {
+    /* VD_INVALID: singularity, out of domain, or bad input; outputs zeroed. */
+}
 
 /* Direct raster path decision. */
 if (vd_projector_direct_supported(&proj)) {
@@ -159,9 +210,18 @@ if (vd_projector_direct_supported(&proj)) {
 }
 ```
 
+`vd_projector_direct_supported` is a heuristic: it rejects nonlinear/blended lenses, samples a `(VD_DIRECT_GRID_STEPS + 1)^2` = `9x9` grid over NDC `[-1, 1]`, requires `-ray.z > VD_DIRECT_MIN_FORWARD_Z` (`0.05`) at every sample, and requires forward/inverse round-trip error `<= VD_DIRECT_ROUNDTRIP_TOL` (`2e-3`). The constants are public macros under `VD_DIRECT_*` and the embedded GLSL/C mapping math uses matching bounds.
+
 ## GLSL
 
-The snippets take explicit values, so the caller owns its uniform layout. Both are plain GLSL 330 functions with no uniforms, inputs, or outputs of their own. Prepending `#version 330` and concatenating the snippets into a shader source string is enough.
+The snippets take explicit values, so the caller owns its uniform layout. Both are plain GLSL 330 functions with no uniforms, inputs, or outputs of their own. They must be concatenated in order: `vd_glsl_ray()` first, then `vd_glsl_direct()`, after `#version 330`.
+
+Contract highlights:
+
+- The snippets validate the same ranges as the C API: aspect in `[VD_MIN_ASPECT, VD_MAX_ASPECT]`, scales finite and `>= 1e-6`, valid projection indices, finite inputs, finite blend in `[0, 1]`, and `near_plane > 0` with `far_plane > near_plane`.
+- Sentinel values on failure: `vd_screen_to_ray` returns `vec3(0)`; `vd_forward_ndc` returns `vec2(0)`; `vd_direct_clip` returns `vec4(0)`. Note that `vec2(0)` is also the valid projection of the optical axis, so use the C status API when you need to distinguish failure from a center-axis hit. Valid rays are unit vectors (forward is `-z`).
+- Direction magnitude is ignored by `vd_forward_ndc` and `vd_direct_clip`; outputs do not depend on input magnitude. Clip `w` is view-space depth, so callers should normalize camera-local vertex positions before using `vd_direct_clip` if they need magnitude-independent clip coordinates.
+- The snippets are self-contained declarations with `vd_` internal helpers. Keep `vd_glsl_ray()` ahead of `vd_glsl_direct()` so forward-blending helpers are defined.
 
 ### Direct vertex shader
 
@@ -185,7 +245,7 @@ void main() {
 }
 ```
 
-Since the projection is nonlinear, even flat surfaces curve on screen, so tessellate geometry finely enough before direct rasterization. `vd_projector_curvature` returns a relative hint (0 for rectilinear, higher values want denser subdivision near the camera), not a required mesh resolution.
+Reflect the same plane validation in your renderer (finite `near > 0`, `far > near`). Since the projection is nonlinear, even flat surfaces curve on screen, so tessellate geometry finely enough before direct rasterization. `vd_projector_curvature` returns a relative hint (0 for rectilinear, higher values want denser subdivision near the camera), not a required mesh resolution. `vd_direct_clip` returns `vec4(0)` for invalid or behind vertices; upload it as-is (or discard the primitive on your side). Note that clip-space depth remains standard; only x/y are nonlinear, so depth interpolation across a tessellated triangle is still linear in clip space.
 
 ### Inverse warp fragment shader
 
@@ -193,6 +253,10 @@ Convert the fragment coordinates to NDC and call:
 
 ```glsl
 vec3 ray = vd_screen_to_ray(ndc, uAspect, uScales, uProj, uBlend);
+if (ray == vec3(0.0)) {
+    // invalid/out-of-domain/seam/pole sample; handle as you choose
+}
+// otherwise ray is a unit camera-local ray pointing through the display sample (forward is -z)
 ```
 
 ---

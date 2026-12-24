@@ -15,6 +15,18 @@
  *   - The y extent of NDC corresponds to the display aspect ratio stored in
  *     the projector, so the same horizontal FOV maps consistently at any
  *     window shape.
+ *
+ * Input sanitization (constructors never return an invalid projector):
+ *   - Non-finite horizontal FOV is replaced by 90 degrees; finite values are
+ *     clamped to [VD_MIN_HFOV_DEG, VD_MAX_HFOV_DEG].
+ *   - Non-finite aspect is replaced by VD_MIN_ASPECT; finite values are
+ *     clamped to [VD_MIN_ASPECT, VD_MAX_ASPECT].
+ *   - NaN blend is replaced by 0; infinities clamp to 0 or 1.
+ *   - Invalid projection enums fall back to rectilinear.
+ *   - Invalid lens modes fall back to VD_LENS_OFF.
+ * Mapping functions validate the projector again, so a manually mutated
+ * projector with non-finite/out-of-range fields or tiny/non-finite scales is
+ * rejected with VD_INVALID rather than producing NaN.
  */
 
 #ifndef VEDUTA_H
@@ -27,6 +39,12 @@ extern "C" {
 #define VD_VERSION_MAJOR 0
 #define VD_VERSION_MINOR 1
 #define VD_VERSION_PATCH 0
+
+/* Input sanitization bounds shared with the GLSL snippets. */
+#define VD_MIN_HFOV_DEG 1.0f
+#define VD_MAX_HFOV_DEG 360.0f
+#define VD_MIN_ASPECT 0.001f
+#define VD_MAX_ASPECT 1000.0f
 
 typedef enum vd_projection {
     VD_RECTILINEAR = 0,
@@ -46,7 +64,7 @@ typedef enum vd_lens_mode {
 typedef enum vd_status {
     VD_OK = 0,
     VD_BEHIND = 1,  /* point/direction is behind the camera for this map */
-    VD_INVALID = 2  /* undefined: seam, singularity, or out of domain */
+    VD_INVALID = 2  /* undefined: bad input, seam, singularity, out of domain */
 } vd_status;
 
 /* Projection domain hints (bit flags in vd_projection_info.flags). */
@@ -54,15 +72,24 @@ typedef enum vd_status {
 #define VD_INFO_ANTIPODE 2u  /* singular opposite the view axis */
 #define VD_INFO_POLES 4u     /* vertical poles reach infinity or pinch */
 
-/* Auto lens curve breakpoints, in degrees of horizontal FOV. */
+/* Auto lens curve breakpoints, in degrees of horizontal FOV. The blend weight
+ * uses smoothstep on each segment, so value and slope are continuous at 90,
+ * 160, and 300 degrees. Boundary ownership: [<90] rectilinear, [90,160)
+ * rectilinear->Panini, [160,300) Panini->Mercator, [>=300] Mercator. */
 #define VD_AUTO_RECTILINEAR_MAX_HFOV 90.0f
 #define VD_AUTO_PANINI_MAX_HFOV 160.0f
 #define VD_AUTO_MERCATOR_MAX_HFOV 300.0f
 
+/* Direct-raster support heuristic constants (see direct_supported). */
+#define VD_DIRECT_GRID_STEPS 8
+#define VD_DIRECT_MIN_FORWARD_Z 0.05f
+#define VD_DIRECT_ROUNDTRIP_TOL 2e-3f
+
 /* Projection metadata. `curvature` is a tessellation hint: relative
  * curvature of a flat surface under the lens, 0 for rectilinear; higher
  * values want denser subdivision near the camera. It is not a required
- * mesh resolution. */
+ * mesh resolution. The returned pointer has static lifetime. Invalid enum
+ * values return the rectilinear entry. */
 typedef struct vd_projection_info {
     const char *name;
     float max_hfov_deg; /* supported horizontal FOV ceiling, in degrees */
@@ -70,15 +97,23 @@ typedef struct vd_projection_info {
     unsigned flags;     /* VD_INFO_* bits */
 } vd_projection_info;
 
-/* Description of a projection. Never returns NULL for a valid enum value. */
+/* Projection metadata with static lifetime. Never returns NULL; invalid enum
+ * values fall back to VD_RECTILINEAR. */
 const vd_projection_info *vd_projection_info_get(vd_projection projection);
 
-/* Field-of-view conversion between horizontal and vertical angles. */
+/* Rectilinear perspective FOV conversions between horizontal and vertical
+ * angles. These are not a general nonlinear-projection FOV conversion: they
+ * assume a pinhole/rectilinear frustum. Inputs are sanitized as described
+ * above, inputs and outputs are clamped to [1, 178] degrees, and the aspect
+ * is sanitized to [VD_MIN_ASPECT, VD_MAX_ASPECT]. Non-finite angles are
+ * replaced by 90 degrees. */
 float vd_hfov_to_vfov(float hfov_deg, float aspect);
 float vd_vfov_to_hfov(float vfov_deg, float aspect);
 
-/* Screen-to-ray scales (radians of projection space per NDC unit before
- * aspect), clamped to each projection's supported field of view. */
+/* Screen-to-ray scale in radians of projection space per NDC unit (before
+ * aspect), clamped to the projection's supported horizontal FOV and to
+ * [VD_MIN_HFOV_DEG, VD_MAX_HFOV_DEG]. Invalid projections fall back to
+ * rectilinear; non-finite FOV is replaced by 90 degrees. */
 float vd_projection_scale(vd_projection projection, float hfov_deg);
 
 /* Lens settings used to resolve a projector. */
@@ -92,7 +127,10 @@ typedef struct vd_lens_config {
 
 /* Resolved mapping for one frame. Cheap to copy and reuse on the CPU or
  * upload to the GLSL snippets. scale[0..3] are the rectilinear, Panini,
- * stereographic, and linear (Mercator/equirectangular) scales. */
+ * stereographic, and linear (Mercator/equirectangular) scales. Fields are
+ * always finite and sanitized when produced by the constructors below; if
+ * mutating a projector manually, keep projections valid, blend in [0, 1],
+ * hfov/aspect in their bounds, and every scale finite and >= 1e-6. */
 typedef struct vd_projector {
     vd_projection projection_a;
     vd_projection projection_b;
@@ -103,11 +141,13 @@ typedef struct vd_projector {
 } vd_projector;
 
 /* Resolve a projector from a lens configuration. A NULL lens resolves the
- * auto curve at 90 degrees horizontal FOV. */
+ * auto curve at 90 degrees horizontal FOV. Invalid lens modes fall back to
+ * VD_LENS_OFF. */
 vd_projector vd_projector_init(const vd_lens_config *lens, float aspect);
 
 /* Build a projector directly from two projections and a blend weight.
- * Invalid projection values fall back to rectilinear; blend is clamped. */
+ * Invalid projection values fall back to rectilinear; blend, FOV, and aspect
+ * are sanitized as documented at the top of this header. */
 vd_projector vd_projector_create(
     vd_projection projection_a,
     vd_projection projection_b,
@@ -115,14 +155,17 @@ vd_projector vd_projector_create(
     float hfov_deg,
     float aspect);
 
-/* Build a projector for the auto Flex FOV curve. */
+/* Build a projector for the auto lens curve. */
 vd_projector vd_projector_auto(float hfov_deg, float aspect);
 
-/* Blend-weighted curvature hint for the resolved projector. */
+/* Blend-weighted curvature hint for the resolved projector. Returns 0 for
+ * NULL or malformed projectors. */
 float vd_projector_curvature(const vd_projector *projector);
 
 /* Inverse mapping: display NDC -> unit camera-local ray (forward is -z).
- * Returns VD_INVALID (and a zero ray) where the lens is undefined. */
+ * Non-finite NDC, malformed projectors, out-of-domain/singular/overflowing
+ * samples return VD_INVALID and write a zero ray. This function only returns
+ * VD_OK or VD_INVALID. Output buffers must not alias inputs. */
 vd_status vd_screen_to_ray(
     const vd_projector *projector,
     float ndc_x,
@@ -130,8 +173,12 @@ vd_status vd_screen_to_ray(
     float out_xyz[3]);
 
 /* Forward mapping: camera-local direction (forward is -z) -> display NDC.
- * Magnitude is ignored. Pure projections are closed form; blended
- * projections use a short Newton solve of the inverse mapping. */
+ * Direction magnitude is ignored; zero/non-finite directions and malformed
+ * projectors return VD_INVALID. Pure rectilinear directions at or behind the
+ * camera return VD_BEHIND; pure nonlinear singularities (for example the
+ * Panini/stereographic antipode or Mercator poles) return VD_INVALID; a
+ * failed blended solve returns VD_INVALID. On any non-OK status both outputs
+ * are zeroed. Output buffers must not alias inputs. */
 vd_status vd_project_direction(
     const vd_projector *projector,
     float x,
@@ -141,7 +188,13 @@ vd_status vd_project_direction(
     float *out_ndc_y);
 
 /* Forward mapping to OpenGL clip space for a camera-local view-space point.
- * Returns VD_BEHIND when the point is not in front of the camera. */
+ * near_plane must be finite and > 0, far_plane finite and > near_plane;
+ * otherwise the result is VD_INVALID. Points with -view_z <= 0 return
+ * VD_BEHIND. Output is standard OpenGL clip space (NDC z in [-1, 1]) where
+ * frustum depth is interpolated linearly in clip space. For nonlinear
+ * projections the x/y mapping is not projective across a triangle, so
+ * tessellate geometry finely; the clip-space depth mapping remains standard.
+ * On non-OK, out_clip_xyzw is zeroed. */
 vd_status vd_project_clip(
     const vd_projector *projector,
     float view_x,
@@ -156,7 +209,12 @@ vd_status vd_project_clip(
  * every display ray points forward, and the forward mapping round-trips
  * without crossing a seam or singularity. Nonlinear and blended lenses are
  * never direct-safe because off-screen vertices do not map linearly through
- * homogeneous clip space; use the inverse-ray warp fallback instead. */
+ * homogeneous clip space; use the inverse-ray warp fallback instead.
+ *
+ * The check is heuristic: it samples a (VD_DIRECT_GRID_STEPS+1)^2 grid over
+ * NDC [-1, 1], requires -ray.z > VD_DIRECT_MIN_FORWARD_Z at every sample, and
+ * requires forward/inverse round-trip error <= VD_DIRECT_ROUNDTRIP_TOL.
+ * NULL or malformed projectors return 0. */
 int vd_projector_direct_supported(const vd_projector *projector);
 
 /* GLSL 330 snippets. Functions take explicit values so the caller keeps
@@ -175,6 +233,24 @@ int vd_projector_direct_supported(const vd_projector *projector);
  *
  * `scales` is (rectilinear, panini, stereographic, linear) from
  * vd_projector.scale; `projections` is (A, B) projection indices.
+ *
+ * GLSL contract:
+ *   - Must be concatenated in order: vd_glsl_ray() then vd_glsl_direct().
+ *   - The snippets sanitize/validate the same ranges as the C API. Inputs
+ *     must meet the projector contract documented above; malformed values
+ *     (non-finite, invalid projection indices, out-of-range aspect/blend,
+ *     scales < 1e-6, near <= 0, far <= near, or invalid mapping domains) map
+ *     to the sentinels below instead of propagating NaN/Inf.
+ *   - `vd_screen_to_ray` returns vec3(0) for invalid input/domain/singularity;
+ *     valid results are unit vectors.
+ *   - `vd_forward_ndc` returns vec2(0) for invalid/behind/domain failures.
+ *     Note that vec2(0) is also the valid projection of the optical axis, so
+ *     use the C status API when you need to distinguish the two.
+ *   - `vd_direct_clip` returns vec4(0) for invalid/behind/failed cases; upload
+ *     that as-is or discard the vertex on your side.
+ *   - Direction magnitude is ignored by both forward functions; perspective
+ *     clip w is view-space depth. Outputs do not depend on input magnitude.
+ *   - No uniforms or global state are declared; all state is passed in.
  */
 const char *vd_glsl_ray(void);
 const char *vd_glsl_direct(void);

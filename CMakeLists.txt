@@ -1,38 +1,129 @@
 cmake_minimum_required(VERSION 3.16)
 project(veduta VERSION 0.1.0 LANGUAGES C)
 
-option(VEDUTA_BUILD_TESTS "Build Veduta tests" ON)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(VEDUTA_IS_TOP_LEVEL ON)
+else()
+    set(VEDUTA_IS_TOP_LEVEL OFF)
+endif()
+
+option(VEDUTA_BUILD_TESTS "Build Veduta tests" ${VEDUTA_IS_TOP_LEVEL})
+option(VEDUTA_ENABLE_SANITIZERS "Build tests with AddressSanitizer/UBSan" OFF)
+set(VEDUTA_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/veduta"
+    CACHE STRING "Install directory for the CMake package files")
+
+function(veduta_enable_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE
+            -Wall -Wextra -Wpedantic -Woverlength-strings)
+    endif()
+endfunction()
+
+if(VEDUTA_ENABLE_SANITIZERS)
+    if(MSVC)
+        message(WARNING "VEDUTA_ENABLE_SANITIZERS is only supported with GCC/Clang")
+    else()
+        add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined)
+    endif()
+endif()
 
 add_library(veduta STATIC
     src/veduta.c
     src/veduta_glsl.c
 )
-target_compile_features(veduta PUBLIC c_std_99)
+add_library(veduta::veduta ALIAS veduta)
 set_target_properties(veduta PROPERTIES
     C_STANDARD 99
     C_STANDARD_REQUIRED YES
     C_EXTENSIONS NO
+    POSITION_INDEPENDENT_CODE ON
 )
+veduta_enable_warnings(veduta)
 target_include_directories(veduta PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-if(MSVC)
-    target_compile_options(veduta PRIVATE /W4)
-else()
-    target_compile_options(veduta PRIVATE -Wall -Wextra)
-endif()
 if(NOT MSVC)
     target_link_libraries(veduta PUBLIC m)
 endif()
 
-include(GNUInstallDirs)
-install(TARGETS veduta ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS veduta
+    EXPORT vedutaTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
 install(FILES include/veduta.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+install(EXPORT vedutaTargets
+    FILE vedutaTargets.cmake
+    NAMESPACE veduta::
+    DESTINATION ${VEDUTA_INSTALL_CMAKEDIR}
+)
+configure_package_config_file(
+    cmake/vedutaConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/vedutaConfig.cmake
+    INSTALL_DESTINATION ${VEDUTA_INSTALL_CMAKEDIR}
+)
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/vedutaConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/vedutaConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/vedutaConfigVersion.cmake
+    DESTINATION ${VEDUTA_INSTALL_CMAKEDIR}
+)
+
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(VEDUTA_PC_PREFIX_VALUE "${CMAKE_INSTALL_PREFIX}")
+    set(VEDUTA_PC_LIBDIR_VALUE "${CMAKE_INSTALL_FULL_LIBDIR}")
+else()
+    file(RELATIVE_PATH VEDUTA_PC_PREFIX_REL
+        "/__veduta_prefix__/${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+        "/__veduta_prefix__")
+    string(REGEX REPLACE "/$" "" VEDUTA_PC_PREFIX_REL "${VEDUTA_PC_PREFIX_REL}")
+    set(VEDUTA_PC_PREFIX_VALUE "\${pcfiledir}/${VEDUTA_PC_PREFIX_REL}")
+    set(VEDUTA_PC_LIBDIR_VALUE "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(VEDUTA_PC_INCLUDEDIR_VALUE "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
+else()
+    set(VEDUTA_PC_INCLUDEDIR_VALUE "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+if(NOT MSVC)
+    set(VEDUTA_PC_PRIVATE_LIBS "-lm")
+else()
+    set(VEDUTA_PC_PRIVATE_LIBS "")
+endif()
+configure_file(cmake/veduta.pc.in ${CMAKE_CURRENT_BINARY_DIR}/veduta.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/veduta.pc
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 
 if(VEDUTA_BUILD_TESTS)
     enable_testing()
     add_executable(test_veduta tests/test_veduta.c)
+    set_target_properties(test_veduta PROPERTIES
+        C_STANDARD 99
+        C_STANDARD_REQUIRED YES
+        C_EXTENSIONS NO
+    )
+    veduta_enable_warnings(test_veduta)
     target_link_libraries(test_veduta PRIVATE veduta)
     add_test(NAME test_veduta COMMAND test_veduta)
+    if(UNIX)
+        add_test(NAME veduta_version
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_version.sh)
+        add_test(NAME veduta_glsl
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl.sh
+                    $<TARGET_FILE:test_veduta>)
+    endif()
 endif()
