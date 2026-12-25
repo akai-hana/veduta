@@ -123,20 +123,37 @@ if(VEDUTA_BUILD_TESTS)
     veduta_enable_warnings(test_veduta)
     target_link_libraries(test_veduta PRIVATE veduta)
     add_test(NAME test_veduta COMMAND test_veduta)
-    if(UNIX)
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
         add_test(NAME veduta_version
-            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_version.sh)
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.py)
         add_test(NAME veduta_glsl_sync
-            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl_sync.sh)
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py --check
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src/veduta_glsl.c)
         add_test(NAME veduta_glsl
-            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl.sh
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_glsl.py
                     $<TARGET_FILE:test_veduta>)
         add_test(NAME veduta_manpage
-            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_manpage.sh)
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_manpage.py)
+        if(NOT VEDUTA_ENABLE_SANITIZERS)
+            add_test(NAME veduta_install_smoke
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/install_smoke.py
+                        ${CMAKE_BINARY_DIR})
+        endif()
+    else()
+        message(STATUS
+            "Python 3 interpreter not found; skipping portable script checks")
     endif()
-    if(UNIX AND NOT APPLE AND VEDUTA_BUILD_GL_PARITY_TESTS)
+
+    if(VEDUTA_BUILD_GL_PARITY_TESTS)
         find_package(OpenGL QUIET)
-        find_path(GLFW_INCLUDE_DIR GLFW/glfw3.h)
+        find_path(GLFW_INCLUDE_DIR NAMES GLFW/glfw3.h)
         find_library(GLFW_LIBRARY NAMES glfw glfw3)
         if(OpenGL_FOUND AND GLFW_INCLUDE_DIR AND GLFW_LIBRARY)
             add_executable(test_glsl_parity tests/test_glsl_parity.c)
@@ -146,12 +163,20 @@ if(VEDUTA_BUILD_TESTS)
                 C_EXTENSIONS NO
             )
             veduta_enable_warnings(test_glsl_parity)
-            target_include_directories(test_glsl_parity PRIVATE ${GLFW_INCLUDE_DIR})
+            target_include_directories(test_glsl_parity PRIVATE
+                ${GLFW_INCLUDE_DIR})
             target_link_libraries(test_glsl_parity PRIVATE
                 veduta OpenGL::GL ${GLFW_LIBRARY})
+            if(WIN32)
+                target_link_libraries(test_glsl_parity PRIVATE
+                    user32 gdi32 shell32)
+            endif()
             add_test(NAME veduta_glsl_parity COMMAND test_glsl_parity)
             set_tests_properties(veduta_glsl_parity PROPERTIES
                 SKIP_RETURN_CODE 77)
+        else()
+            message(STATUS
+                "GLFW/OpenGL not found; skipping runtime GLSL parity test")
         endif()
     endif()
 endif()

@@ -3,7 +3,8 @@ const std = @import("std");
 const vd = @import("veduta");
 
 test "binding constants and GLSL snippets" {
-    try std.testing.expectEqualStrings("1.0.0", vd.version);
+    const expected_version = "1.0.0";
+    try std.testing.expectEqualStrings(expected_version, vd.version);
     try std.testing.expectEqual(@as(u32, 1), vd.version_major);
     try std.testing.expectEqual(@as(u32, 0), vd.version_minor);
     try std.testing.expectEqual(@as(u32, 0), vd.version_patch);

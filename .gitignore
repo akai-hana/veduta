@@ -6,3 +6,5 @@
 *.obj
 *.a
 *.lib
+__pycache__/
+*.pyc

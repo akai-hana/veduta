@@ -29,7 +29,7 @@
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections. It provides CPU projection math and matching GLSL 330 snippets for rectilinear, Panini, stereographic, Mercator, and equirectangular projections, with smooth blending between any two. It has no renderer backend and no ray tracing: you can rasterize geometry directly at native resolution through the vertex stage, or fall back to an inverse-ray warp when the lens sees behind the camera.
 
-The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata and shader source strings), so it is easy to wrap from other languages. A thin Zig binding is included. The API is documented in the installed [`veduta(3)` man page](man/veduta.3) (`man 3 veduta` after installation, or `man ./man/veduta.3` from a checkout). See [`CHANGELOG.md`](CHANGELOG.md) for release history.
+The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata and shader source strings), so it is easy to wrap from other languages. A thin Zig binding is included. The API is documented in the installed [`veduta(3)` man page](man/veduta.3) (`man 3 veduta` after installation, or `man ./man/veduta.3` from a checkout).
 
 ## Features
 
@@ -103,7 +103,13 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, verifies version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, verifies `src/veduta_glsl.c` matches the canonical `glsl/*.glsl` sources when `python3` is available, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise those checks report skips). Set `GLSLANG_VALIDATOR` to select a specific validator executable. On Linux, when GLFW and OpenGL development files are available, CMake also builds the optional `veduta_glsl_parity` test, which evaluates both snippets on a real OpenGL 3.3 context and compares their results against the C API; it reports a CTest skip (`77`) when no graphics context can be created. Disable building it with `-DVEDUTA_BUILD_GL_PARITY_TESTS=OFF`. On a headless Linux machine, run the tests through a virtual display such as `xvfb-run -a ctest --test-dir build --output-on-failure` so the parity test executes instead of skipping; CI runs it this way. CI runs the CMake and Zig test suites on Linux, macOS, and Windows, and smoke-tests installed CMake and pkg-config consumers on Linux.
+Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang.
+
+When Python 3 is available, the same portable checks run on Linux, macOS, and Windows: C API tests, version consistency across the header/CMake/Zig manifest/Zig test, GLSL embedding sync for `src/veduta_glsl.c`, `glslangValidator` syntax checks for both snippets (set `GLSLANG_VALIDATOR` to select a validator executable; otherwise the check reports a skip when none is installed), man page lint with `mandoc`/`groff` or a structural fallback, and an install smoke test that relocates the installed prefix and builds/runs a CMake `find_package(veduta CONFIG REQUIRED)` consumer plus a pkg-config consumer when available. Without Python, CMake runs only the C tests.
+
+When GLFW and OpenGL development files are available, CMake also builds the optional `veduta_glsl_parity` test on Linux, macOS, and Windows. It evaluates both snippets on a real OpenGL 3.3 context and compares their results against the C API, and reports a CTest skip (`77`) when no context can be created. On Windows, the OpenGL 3.3 entry points are loaded dynamically through GLFW. Disable building the parity test with `-DVEDUTA_BUILD_GL_PARITY_TESTS=OFF`. On headless Linux, run the tests through a virtual display (`xvfb-run -a ctest --test-dir build --output-on-failure`) so the parity test executes instead of skipping; CI does this.
+
+CI runs both the CMake and Zig suites on Linux, macOS, and Windows, with sanitizer builds on Linux and macOS. Dependencies are installed natively per platform (`apt` with Mesa/Xvfb, Homebrew GLFW/glslang on macOS, and pinned official GLFW/glslang archives on Windows), so the parity test is compiled everywhere and all package checks run on each desktop OS.
 
 `glsl/veduta_ray.glsl` and `glsl/veduta_direct.glsl` are the canonical shader sources. After editing them, regenerate `src/veduta_glsl.c`:
 
@@ -136,14 +142,14 @@ cc app.c $(pkg-config --cflags --libs --static veduta) -o app
 
 ## Zig
 
-Veduta requires Zig `0.17.1` or newer. Run the full test step (C tests and Zig tests, plus POSIX-host version consistency, GLSL embedding sync, and GLSL validation when the required tools are available), then build the static library and header into `zig-out/`:
+Veduta requires Zig `0.17.1` or newer. Run the full test step (C tests and Zig tests, plus cross-platform version consistency, GLSL embedding sync, man page, and GLSL validation checks when Python 3 and the required tools are available), then build the static library, header, and man page into `zig-out/`:
 
 ```sh
 zig build test
 zig build
 ```
 
-`zig build` by itself builds and installs the library/header; `zig build test` is the separate test step.
+`zig build` by itself builds and installs the library/header/man page; `zig build test` is the separate test step. When Python 3 is found on the host, `zig build test` runs the same repository checks on Linux, macOS, and Windows; otherwise it still runs the C and Zig tests.
 
 Add Veduta to a Zig project (`build.zig.zon`):
 

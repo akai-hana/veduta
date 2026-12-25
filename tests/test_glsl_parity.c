@@ -1,17 +1,140 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Runtime GLSL parity on an OpenGL 3.3 context; exits 77 when unavailable. */
 
-#define GL_GLEXT_PROTOTYPES 1
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#endif
+#if defined(__APPLE__)
+#define GL_SILENCE_DEPRECATION
+#endif
+#define GLFW_INCLUDE_NONE 1
 #include "veduta.h"
 
 #include <GLFW/glfw3.h>
+#if defined(__APPLE__)
+#include <OpenGL/gl3.h>
+#elif defined(_WIN32)
+#include <GL/gl.h>
+#else
+#define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #include <GL/glext.h>
+#endif
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+/* Windows opengl32 exports only OpenGL 1.1; load the 3.3 entry points. */
+#ifndef GL_FRAGMENT_SHADER
+#define GL_FRAGMENT_SHADER 0x8B30
+#endif
+#ifndef GL_VERTEX_SHADER
+#define GL_VERTEX_SHADER 0x8B31
+#endif
+#ifndef GL_COMPILE_STATUS
+#define GL_COMPILE_STATUS 0x8B81
+#endif
+#ifndef GL_LINK_STATUS
+#define GL_LINK_STATUS 0x8B82
+#endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER 0x8D40
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#endif
+#ifndef GL_FRAMEBUFFER_COMPLETE
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#endif
+#ifndef GL_RGBA32F
+#define GL_RGBA32F 0x8814
+#endif
+
+#define VD_GL_FUNCTIONS(X)                                                    \
+    X(GLuint, glCreateShader, (GLenum type))                                  \
+    X(void, glShaderSource,                                                   \
+      (GLuint shader, GLsizei count, const char *const *string,               \
+       const GLint *length))                                                  \
+    X(void, glCompileShader, (GLuint shader))                                 \
+    X(void, glGetShaderiv, (GLuint shader, GLenum pname, GLint *params))      \
+    X(void, glGetShaderInfoLog,                                               \
+      (GLuint shader, GLsizei bufSize, GLsizei *length, char *infoLog))       \
+    X(void, glDeleteShader, (GLuint shader))                                  \
+    X(GLuint, glCreateProgram, (void))                                        \
+    X(void, glAttachShader, (GLuint program, GLuint shader))                  \
+    X(void, glLinkProgram, (GLuint program))                                  \
+    X(void, glGetProgramiv, (GLuint program, GLenum pname, GLint *params))    \
+    X(void, glGetProgramInfoLog,                                              \
+      (GLuint program, GLsizei bufSize, GLsizei *length, char *infoLog))      \
+    X(void, glDeleteProgram, (GLuint program))                                \
+    X(void, glUseProgram, (GLuint program))                                   \
+    X(GLint, glGetUniformLocation, (GLuint program, const char *name))        \
+    X(void, glUniform1i, (GLint location, GLint v0))                          \
+    X(void, glUniform1f, (GLint location, GLfloat v0))                        \
+    X(void, glUniform2f, (GLint location, GLfloat v0, GLfloat v1))            \
+    X(void, glUniform3f,                                                      \
+      (GLint location, GLfloat v0, GLfloat v1, GLfloat v2))                   \
+    X(void, glUniform4f,                                                      \
+      (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3))       \
+    X(void, glUniform2i, (GLint location, GLint v0, GLint v1))                \
+    X(void, glGenFramebuffers, (GLsizei n, GLuint *framebuffers))             \
+    X(void, glBindFramebuffer, (GLenum target, GLuint framebuffer))           \
+    X(void, glFramebufferTexture2D,                                           \
+      (GLenum target, GLenum attachment, GLenum textarget,                    \
+       GLuint texture, GLint level))                                          \
+    X(GLenum, glCheckFramebufferStatus, (GLenum target))                      \
+    X(void, glGenVertexArrays, (GLsizei n, GLuint *arrays))                   \
+    X(void, glBindVertexArray, (GLuint array))
+
+#define VD_GL_DECLARE(ret, name, params)                                      \
+    typedef ret(APIENTRY *vd_##name##_fn) params;                             \
+    static vd_##name##_fn p_##name;
+VD_GL_FUNCTIONS(VD_GL_DECLARE)
+#undef VD_GL_DECLARE
+
+#define glCreateShader p_glCreateShader
+#define glShaderSource p_glShaderSource
+#define glCompileShader p_glCompileShader
+#define glGetShaderiv p_glGetShaderiv
+#define glGetShaderInfoLog p_glGetShaderInfoLog
+#define glDeleteShader p_glDeleteShader
+#define glCreateProgram p_glCreateProgram
+#define glAttachShader p_glAttachShader
+#define glLinkProgram p_glLinkProgram
+#define glGetProgramiv p_glGetProgramiv
+#define glGetProgramInfoLog p_glGetProgramInfoLog
+#define glDeleteProgram p_glDeleteProgram
+#define glUseProgram p_glUseProgram
+#define glGetUniformLocation p_glGetUniformLocation
+#define glUniform1i p_glUniform1i
+#define glUniform1f p_glUniform1f
+#define glUniform2f p_glUniform2f
+#define glUniform3f p_glUniform3f
+#define glUniform4f p_glUniform4f
+#define glUniform2i p_glUniform2i
+#define glGenFramebuffers p_glGenFramebuffers
+#define glBindFramebuffer p_glBindFramebuffer
+#define glFramebufferTexture2D p_glFramebufferTexture2D
+#define glCheckFramebufferStatus p_glCheckFramebufferStatus
+#define glGenVertexArrays p_glGenVertexArrays
+#define glBindVertexArray p_glBindVertexArray
+
+static int load_gl(void)
+{
+#define VD_GL_LOAD(ret, name, params)                                         \
+    p_##name = (vd_##name##_fn)glfwGetProcAddress(#name);                     \
+    if (p_##name == NULL) {                                                   \
+        fprintf(stderr, "missing OpenGL entry point: %s\n", #name);           \
+        return 0;                                                             \
+    }
+    VD_GL_FUNCTIONS(VD_GL_LOAD)
+#undef VD_GL_LOAD
+    return 1;
+}
+#endif
 
 static int failures = 0;
 
@@ -349,6 +472,9 @@ int main(void)
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#if defined(__APPLE__)
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#endif
     GLFWwindow *window = glfwCreateWindow(16, 16, "veduta-glsl-parity",
                                           NULL, NULL);
     if (window == NULL) {
@@ -357,6 +483,13 @@ int main(void)
         return 77;
     }
     glfwMakeContextCurrent(window);
+#if defined(_WIN32)
+    if (!load_gl()) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
+#endif
 
     Renderer renderer;
     if (!renderer_init(&renderer)) {

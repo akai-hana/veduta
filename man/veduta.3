@@ -520,6 +520,38 @@ tessellation or the inverse-ray warp is required for exact direct rendering.
 .Pp
 The GLSL snippets cannot be executed without an OpenGL 3.3 context; runtime
 parity tests are optional and report a skip when no context is available.
+.Sh BUILDING
+Build and install with CMake:
+.Bd -literal -offset indent
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /usr/local
+.Ed
+.Pp
+The install includes the public header, static library, this manual page, a
+CMake package exporting
+.Ql veduta::veduta ,
+and a pkg-config file named
+.Ql veduta .
+With Zig 0.17.1 or newer,
+.Ql zig build
+installs the library, header, and manual page under
+.Pa zig-out ,
+while
+.Ql zig build test
+runs the C and Zig tests plus repository checks when Python 3 is available.
+.Pp
+The library can also be compiled directly:
+.Bd -literal -offset indent
+cc -std=c99 -O2 -Iinclude src/veduta.c src/veduta_glsl.c app.c -lm
+.Ed
+.Pp
+Tests are enabled by default for a top-level CMake build.
+.Dv VEDUTA_BUILD_TESTS ,
+.Dv VEDUTA_ENABLE_SANITIZERS ,
+and
+.Dv VEDUTA_BUILD_GL_PARITY_TESTS
+control tests, sanitizers, and the optional runtime GLSL parity check.
 .Sh EXAMPLES
 Resolve a projector once per frame, then choose an inverse warp:
 .Bd -literal -offset indent
