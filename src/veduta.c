@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/*
- * Veduta core: projection selection, inverse/forward mapping, and clipping.
- */
+/* Veduta core: projection selection, mapping, and clipping. */
 
 #include "veduta.h"
 
@@ -85,7 +83,7 @@ static int projector_is_valid(const vd_projector *projector)
     return 1;
 }
 
-/* Look up the precomputed scale stored for one projection slot. */
+/* Precomputed scale slot for one projection. */
 static float projector_scale_for(const vd_projector *projector, vd_projection projection)
 {
     switch (projection) {
@@ -265,8 +263,7 @@ vd_projector vd_projector_create(
     return make_projector(projection_a, projection_b, blend, hfov_deg, aspect);
 }
 
-/* Smoothstep easing from 0 at segment start to 1 at segment end. Zero slope
- * at both ends keeps transitions continuous across the auto breakpoints. */
+/* Smoothstep easing; zero slope at segment ends keeps auto transitions smooth. */
 static float auto_blend_weight(float linear)
 {
     float t = clampf(linear, 0.0f, 1.0f);
@@ -324,11 +321,9 @@ float vd_projector_curvature(const vd_projector *projector)
     return curvature_a + (curvature_b - curvature_a) * projector->blend;
 }
 
-/*
- * Inverse mapping for one projection. Input c is unscaled display coordinates
- * and output is a unit forward-positive (x right, y up, z forward) ray.
- * Returns 0 when outside the domain or when intermediate math overflows.
- */
+/* Inverse mapping for one projection: unscaled display coords -> unit
+ * forward-positive ray (x right, y up, z forward). Returns 0 on bad domain
+ * or overflow. */
 static int inverse_component(
     vd_projection projection,
     float cx,
@@ -414,10 +409,8 @@ static int inverse_component(
     return 1;
 }
 
-/* Inverse mapping for the projector's resolved projection or blend.
- * A single projection returns a unit forward-positive ray; a blend returns
- * an unnormalized convex mix that callers normalize or treat as
- * scale-invariant. Returns 0 when out of domain. */
+/* Resolve one projection or an unnormalized convex blend of both; returns 0
+ * on domain failure. */
 static int mix_ray_fwd(
     const vd_projector *projector,
     float cx,
@@ -484,9 +477,7 @@ vd_status vd_screen_to_ray(
     return VD_OK;
 }
 
-/* Scale an arbitrary finite nonzero vector robustly to unit length. Scaling
- * by the largest component first avoids underflow/overflow for tiny or huge
- * magnitudes, so forward mapping is magnitude-invariant. */
+/* Normalize by max component first to avoid tiny/huge magnitude overflow. */
 static int normalize3(const float in[3], float out[3])
 {
     if (!isfinite(in[0]) || !isfinite(in[1]) || !isfinite(in[2])) return 0;
@@ -503,12 +494,8 @@ static int normalize3(const float in[3], float out[3])
     return 1;
 }
 
-/*
- * Forward mapping for a single projection. Input is a forward-positive
- * vector (x right, y up, z forward), the opposite z convention from public
- * camera-local coordinates. Output is unscaled display coordinates c, before
- * the y aspect multiply.
- */
+/* Forward mapping for one projection: forward-positive input (x right, y up,
+ * z forward) -> unscaled display coords before y aspect scaling. */
 static vd_status forward_component(
     const vd_projector *projector,
     vd_projection projection,
@@ -608,9 +595,7 @@ static float dot3(const float a[3], const float b[3])
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-/* Solve the blended inverse mapping for c such that mix(ray_a, ray_b) is
- * parallel to the target forward-positive direction. Returns VD_OK on
- * success. */
+/* Newton solve for blended inverse mapping parallel to target direction. */
 static vd_status forward_blend(
     const vd_projector *projector,
     const float p[3],
@@ -631,9 +616,7 @@ static vd_status forward_blend(
     if (init_status != VD_OK) {
         init_status = forward_component(projector, b, t, &c_x, &c_y);
     }
-    /* A blended lens is not a pure rectilinear map; if neither component can
-     * seed the Newton solve (including a point behind one rectilinear side),
-     * report the blended failure as invalid rather than order-dependent. */
+    /* Order-independent failure if neither component seeds the solve. */
     if (init_status != VD_OK) return VD_INVALID;
 
     const float eps = 1e-3f;
@@ -660,7 +643,7 @@ static vd_status forward_blend(
         float dy = (j10 * r0 - j00 * r1) / det;
         if (!isfinite(dx) || !isfinite(dy)) return VD_INVALID;
 
-        /* Mild damping keeps extreme off-screen vertices well behaved. */
+        /* Damp large steps for off-screen points. */
         float step = fabsf(dx) + fabsf(dy);
         if (!isfinite(step)) return VD_INVALID;
         if (step > 1.0f) {
@@ -682,8 +665,7 @@ static vd_status forward_blend(
     return VD_OK;
 }
 
-/* Forward mapping through the resolved projection or blend. p is a raw
- * forward-positive vector (x right, y up, z forward). */
+/* Forward mapping through the resolved projection or blend. */
 static vd_status forward_selected(
     const vd_projector *projector,
     const float p[3],
@@ -778,8 +760,8 @@ static int direct_mapping_grid_safe(const vd_projector *projector)
             float ndc_x = (float)ix / (float)steps * 2.0f - 1.0f;
             float ray[3];
             if (vd_screen_to_ray(projector, ndc_x, ndc_y, ray) != VD_OK) return 0;
-            /* Direct rasterization clips on a positive w plane; every display
-             * ray must point clearly forward so no geometry wraps behind. */
+            /* Direct clipping needs positive w: every display ray must point
+             * clearly forward so geometry cannot wrap behind. */
             if (!(-ray[2] > VD_DIRECT_MIN_FORWARD_Z)) return 0;
 
             float out_x, out_y;
@@ -800,9 +782,8 @@ int vd_projector_direct_supported(const vd_projector *projector)
 {
     if (!projector_is_valid(projector)) return 0;
 
-    /* Untessellated clip interpolation is exact only for rectilinear
-     * projection; nonlinear and blended lenses use the tessellated path or
-     * the inverse-ray warp fallback. */
+    /* Clip interpolation is exact only for rectilinear projection; nonlinear
+     * lenses need tessellation or the inverse-ray warp fallback. */
     if (vd_projector_curvature(projector) > 0.0f) return 0;
     return direct_mapping_grid_safe(projector);
 }

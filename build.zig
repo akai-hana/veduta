@@ -56,6 +56,7 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(lib);
     lib.installHeader(b.path("include/veduta.h"), "veduta.h");
+    b.installFile("man/veduta.3", "share/man/man3/veduta.3");
 
     // Zig tests.
     const zig_tests = b.addTest(.{
@@ -96,12 +97,16 @@ pub fn build(b: *std.Build) void {
         const run_glsl_sync = b.addSystemCommand(&.{"sh"});
         run_glsl_sync.addFileArg(b.path("tests/test_glsl_sync.sh"));
 
+        const run_manpage_check = b.addSystemCommand(&.{"sh"});
+        run_manpage_check.addFileArg(b.path("tests/test_manpage.sh"));
+
         const run_glsl_check = b.addSystemCommand(&.{"sh"});
         run_glsl_check.addFileArg(b.path("tests/test_glsl.sh"));
         run_glsl_check.addArtifactArg(c_tests);
 
         test_step.dependOn(&run_version_check.step);
         test_step.dependOn(&run_glsl_sync.step);
+        test_step.dependOn(&run_manpage_check.step);
         test_step.dependOn(&run_glsl_check.step);
     }
 }

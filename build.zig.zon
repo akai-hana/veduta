@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 .{
     .name = .veduta,
-    .version = "0.1.0",
+    .version = "1.0.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xaaf39091139e6b63,
     .paths = .{
@@ -14,9 +14,10 @@
         "tests",
         "tools",
         "cmake",
-        ".github",
+        "man",
         "CMakeLists.txt",
         "LICENSE",
         "README.md",
+        "CHANGELOG.md",
     },
 }

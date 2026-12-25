@@ -7,32 +7,50 @@ on:
 
 jobs:
   cmake:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install GLSL validator and optional GL test dependencies
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 libglfw3-dev libgl1-mesa-dev xvfb
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 libglfw3-dev libgl1-mesa-dev xvfb mandoc
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build build --parallel
-      - name: Test
+        run: cmake --build build --parallel --config Release
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
         run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build --output-on-failure
-      - name: Sanitizer tests
+      - name: Test (macOS/Windows)
+        if: runner.os != 'Linux'
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Sanitizer tests (Linux)
+        if: runner.os == 'Linux'
         run: |
           cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DVEDUTA_ENABLE_SANITIZERS=ON
           cmake --build build-san --parallel
           xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build-san --output-on-failure
+      - name: Install and consumer smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: sh tests/test_install_smoke.sh build
 
   zig:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - name: Install GLSL validator
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3
+      - name: Install GLSL validator (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 mandoc
       - name: Test
         run: zig build test
       - name: Build

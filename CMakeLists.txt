@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.16)
-project(veduta VERSION 0.1.0 LANGUAGES C)
+project(veduta VERSION 1.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -64,6 +64,7 @@ install(TARGETS veduta
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 install(FILES include/veduta.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES man/veduta.3 DESTINATION ${CMAKE_INSTALL_MANDIR}/man3)
 
 install(EXPORT vedutaTargets
     FILE vedutaTargets.cmake
@@ -130,6 +131,8 @@ if(VEDUTA_BUILD_TESTS)
         add_test(NAME veduta_glsl
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl.sh
                     $<TARGET_FILE:test_veduta>)
+        add_test(NAME veduta_manpage
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_manpage.sh)
     endif()
     if(UNIX AND NOT APPLE AND VEDUTA_BUILD_GL_PARITY_TESTS)
         find_package(OpenGL QUIET)

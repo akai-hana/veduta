@@ -29,7 +29,7 @@
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections. It provides CPU projection math and matching GLSL 330 snippets for rectilinear, Panini, stereographic, Mercator, and equirectangular projections, with smooth blending between any two. It has no renderer backend and no ray tracing: you can rasterize geometry directly at native resolution through the vertex stage, or fall back to an inverse-ray warp when the lens sees behind the camera.
 
-The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata and shader source strings), so it is easy to wrap from other languages. A thin Zig binding is included.
+The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata and shader source strings), so it is easy to wrap from other languages. A thin Zig binding is included. The API is documented in the installed [`veduta(3)` man page](man/veduta.3) (`man 3 veduta` after installation, or `man ./man/veduta.3` from a checkout). See [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## Features
 
@@ -103,7 +103,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, verifies version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, verifies `src/veduta_glsl.c` matches the canonical `glsl/*.glsl` sources when `python3` is available, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise those checks report skips). Set `GLSLANG_VALIDATOR` to select a specific validator executable. On Linux, when GLFW and OpenGL development files are available, CMake also builds the optional `veduta_glsl_parity` test, which evaluates both snippets on a real OpenGL 3.3 context and compares their results against the C API; it reports a CTest skip (`77`) when no graphics context can be created. Disable building it with `-DVEDUTA_BUILD_GL_PARITY_TESTS=OFF`. On a headless Linux machine, run the tests through a virtual display such as `xvfb-run -a ctest --test-dir build --output-on-failure` so the parity test executes instead of skipping; CI runs it this way.
+Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, verifies version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, verifies `src/veduta_glsl.c` matches the canonical `glsl/*.glsl` sources when `python3` is available, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise those checks report skips). Set `GLSLANG_VALIDATOR` to select a specific validator executable. On Linux, when GLFW and OpenGL development files are available, CMake also builds the optional `veduta_glsl_parity` test, which evaluates both snippets on a real OpenGL 3.3 context and compares their results against the C API; it reports a CTest skip (`77`) when no graphics context can be created. Disable building it with `-DVEDUTA_BUILD_GL_PARITY_TESTS=OFF`. On a headless Linux machine, run the tests through a virtual display such as `xvfb-run -a ctest --test-dir build --output-on-failure` so the parity test executes instead of skipping; CI runs it this way. CI runs the CMake and Zig test suites on Linux, macOS, and Windows, and smoke-tests installed CMake and pkg-config consumers on Linux.
 
 `glsl/veduta_ray.glsl` and `glsl/veduta_direct.glsl` are the canonical shader sources. After editing them, regenerate `src/veduta_glsl.c`:
 
@@ -123,7 +123,7 @@ Install and consume with CMake:
 cmake --install build --prefix /usr/local
 ```
 
-The install includes the static library, public header, CMake package (`vedutaConfig.cmake` exporting `veduta::veduta`), and a relocatable `veduta.pc` for pkg-config:
+The install includes the static library, public header, `veduta(3)` manual page, CMake package (`vedutaConfig.cmake` exporting `veduta::veduta`), and a relocatable `veduta.pc` for pkg-config:
 
 ```cmake
 find_package(veduta CONFIG REQUIRED)

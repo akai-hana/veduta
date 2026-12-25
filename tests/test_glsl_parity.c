@@ -1,11 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/*
- * Optional runtime parity check: evaluate the embedded GLSL snippets on a
- * real OpenGL 3.3 context and compare their outputs with the C API.
- *
- * Returns 77 (skip) when GLFW/OpenGL cannot create a hidden context, so the
- * test can stay optional in headless environments.
- */
+/* Runtime GLSL parity on an OpenGL 3.3 context; exits 77 when unavailable. */
 
 #define GL_GLEXT_PROTOTYPES 1
 #include "veduta.h"
