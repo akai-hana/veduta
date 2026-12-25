@@ -74,8 +74,8 @@ typedef enum vd_status {
 
 /* Auto lens curve breakpoints, in degrees of horizontal FOV. The blend weight
  * uses smoothstep on each segment, so value and slope are continuous at 90,
- * 160, and 300 degrees. Boundary ownership: [<90] rectilinear, [90,160)
- * rectilinear->Panini, [160,300) Panini->Mercator, [>=300] Mercator. */
+ * 160, and 300 degrees. Boundary ownership: < 90 rectilinear, [90,160)
+ * rectilinear->Panini, [160,300) Panini->Mercator, >= 300 Mercator. */
 #define VD_AUTO_RECTILINEAR_MAX_HFOV 90.0f
 #define VD_AUTO_PANINI_MAX_HFOV 160.0f
 #define VD_AUTO_MERCATOR_MAX_HFOV 300.0f
@@ -236,8 +236,10 @@ int vd_projector_direct_supported(const vd_projector *projector);
  *
  * GLSL contract:
  *   - Must be concatenated in order: vd_glsl_ray() then vd_glsl_direct().
- *   - The snippets sanitize/validate the same ranges as the C API. Inputs
- *     must meet the projector contract documented above; malformed values
+ *   - The snippets sanitize/validate the same ranges as the C API for the
+ *     values passed to them. Inputs must meet the projector contract above;
+ *     constructors and C mapping functions also validate hfov_deg, while the
+ *     GLSL snippets do not receive that field. Malformed passed values
  *     (non-finite, invalid projection indices, out-of-range aspect/blend,
  *     scales < 1e-6, near <= 0, far <= near, or invalid mapping domains) map
  *     to the sentinels below instead of propagating NaN/Inf.
@@ -246,10 +248,17 @@ int vd_projector_direct_supported(const vd_projector *projector);
  *   - `vd_forward_ndc` returns vec2(0) for invalid/behind/domain failures.
  *     Note that vec2(0) is also the valid projection of the optical axis, so
  *     use the C status API when you need to distinguish the two.
- *   - `vd_direct_clip` returns vec4(0) for invalid/behind/failed cases; upload
- *     that as-is or discard the vertex on your side.
- *   - Direction magnitude is ignored by both forward functions; perspective
- *     clip w is view-space depth. Outputs do not depend on input magnitude.
+ *   - `vd_direct_clip` returns vec4(0) for invalid/behind/failed cases. Treat
+ *     it as a failure sentinel: test for vec4(0) and discard/degenerate the
+ *     primitive or substitute an off-frustum position (such as
+ *     vec4(2.0, 2.0, 2.0, 1.0)); do not rely on uploading w = 0 as a
+ *     portable clipping mechanism.
+ *   - Direction magnitude is ignored by `vd_forward_ndc`, so its NDC x/y
+ *     outputs are invariant to direction scale. `vd_direct_clip` also
+ *     normalizes direction for x/y NDC mapping, but its full clip output
+ *     depends on view-space position: clip x/y/w depend on depth and clip z
+ *     also depends on depth. Normalize camera-local positions beforehand if
+ *     magnitude-independent clip coordinates are required.
  *   - No uniforms or global state are declared; all state is passed in.
  */
 const char *vd_glsl_ray(void);

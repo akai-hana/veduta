@@ -29,7 +29,7 @@
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections. It provides CPU projection math and matching GLSL 330 snippets for rectilinear, Panini, stereographic, Mercator, and equirectangular projections, with smooth blending between any two. It has no renderer backend and no ray tracing: you can rasterize geometry directly at native resolution through the vertex stage, or fall back to an inverse-ray warp when the lens sees behind the camera.
 
-The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata), so it is easy to wrap from other languages. A thin Zig binding is included.
+The API is plain C structs and functions with no heap allocation and no mutable global state (only read-only static projection metadata and shader source strings), so it is easy to wrap from other languages. A thin Zig binding is included.
 
 ## Features
 
@@ -86,7 +86,9 @@ Status semantics:
 - `vd_screen_to_ray` returns only `VD_OK` or `VD_INVALID`. On `VD_INVALID` (bad projector, non-finite NDC, out-of-domain/seam/pole/overflow sample, or degenerate ray), the output ray is zeroed. Exhausted Mercator `sinh` and huge NDC values fail cleanly rather than returning NaN. Equirectangular longitude is numerically ambiguous at the exact poles.
 - `vd_project_direction` returns `VD_OK`, `VD_BEHIND` for a pure rectilinear direction at or behind the camera, or `VD_INVALID` for zero/non-finite directions, malformed projectors, pure nonlinear singularities (such as the Panini/stereographic antipode or Mercator poles), or a failed blended solve. On any non-OK status both outputs are zeroed.
 - `vd_project_clip` requires finite `near_plane > 0` and `far_plane > near_plane`; invalid planes or points return `VD_INVALID`. Points with `-view_z <= 0` return `VD_BEHIND`. Output is standard OpenGL clip space with depth NDC in `[-1, 1]`; on non-OK all four components are zeroed. For nonlinear projections the x/y mapping is not projective across a triangle, so tessellate geometry finely; the depth formula remains standard.
-- Output buffers must not alias input values.
+- Output buffers must not alias inputs or each other.
+
+The NaN/Inf validation above assumes IEEE 754 semantics. Avoid `-ffast-math`/`-Ofast` when compiling Veduta or code that passes potentially invalid values into it.
 
 ---
 
@@ -100,7 +102,13 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise that check reports a skip). Set `GLSLANG_VALIDATOR` to select a specific validator executable.
+Tests are built by default only when Veduta is the top-level CMake project; use `-DVEDUTA_BUILD_TESTS=ON/OFF` to override. `-DVEDUTA_ENABLE_SANITIZERS=ON` enables AddressSanitizer and UBSan with GCC/Clang. The test suite checks the C API, verifies version consistency across `veduta.h`/`CMakeLists.txt`/`build.zig.zon`, verifies `src/veduta_glsl.c` matches the canonical `glsl/*.glsl` sources when `python3` is available, and compiles both embedded GLSL snippets with `glslangValidator` when it is installed (otherwise those checks report skips). Set `GLSLANG_VALIDATOR` to select a specific validator executable. On Linux, when GLFW and OpenGL development files are available, CMake also builds the optional `veduta_glsl_parity` test, which evaluates both snippets on a real OpenGL 3.3 context and compares their results against the C API; it reports a CTest skip (`77`) when no graphics context can be created. Disable building it with `-DVEDUTA_BUILD_GL_PARITY_TESTS=OFF`.
+
+`glsl/veduta_ray.glsl` and `glsl/veduta_direct.glsl` are the canonical shader sources. After editing them, regenerate `src/veduta_glsl.c`:
+
+```sh
+python3 tools/embed_glsl.py
+```
 
 Or compile directly:
 
@@ -127,7 +135,7 @@ cc app.c $(pkg-config --cflags --libs --static veduta) -o app
 
 ## Zig
 
-Veduta requires Zig `0.17.1` or newer. Run the full test step (C tests, Zig tests, version consistency, and GLSL validation when available), then build the static library and header into `zig-out/`:
+Veduta requires Zig `0.17.1` or newer. Run the full test step (C tests and Zig tests, plus POSIX-host version consistency, GLSL embedding sync, and GLSL validation when the required tools are available), then build the static library and header into `zig-out/`:
 
 ```sh
 zig build test
@@ -210,7 +218,7 @@ if (vd_projector_direct_supported(&proj)) {
 }
 ```
 
-`vd_projector_direct_supported` is a heuristic: it rejects nonlinear/blended lenses, samples a `(VD_DIRECT_GRID_STEPS + 1)^2` = `9x9` grid over NDC `[-1, 1]`, requires `-ray.z > VD_DIRECT_MIN_FORWARD_Z` (`0.05`) at every sample, and requires forward/inverse round-trip error `<= VD_DIRECT_ROUNDTRIP_TOL` (`2e-3`). The constants are public macros under `VD_DIRECT_*` and the embedded GLSL/C mapping math uses matching bounds.
+`vd_projector_direct_supported` is a heuristic: it rejects nonlinear/blended lenses, samples a `(VD_DIRECT_GRID_STEPS + 1)^2` = `9x9` grid over NDC `[-1, 1]`, requires `-ray.z > VD_DIRECT_MIN_FORWARD_Z` (`0.05`) at every sample, and requires forward/inverse round-trip error `<= VD_DIRECT_ROUNDTRIP_TOL` (`2e-3`). The constants are public macros under `VD_DIRECT_*` and are used only by this C heuristic; they are not GLSL thresholds or uniforms.
 
 ## GLSL
 
@@ -218,9 +226,9 @@ The snippets take explicit values, so the caller owns its uniform layout. Both a
 
 Contract highlights:
 
-- The snippets validate the same ranges as the C API: aspect in `[VD_MIN_ASPECT, VD_MAX_ASPECT]`, scales finite and `>= 1e-6`, valid projection indices, finite inputs, finite blend in `[0, 1]`, and `near_plane > 0` with `far_plane > near_plane`.
-- Sentinel values on failure: `vd_screen_to_ray` returns `vec3(0)`; `vd_forward_ndc` returns `vec2(0)`; `vd_direct_clip` returns `vec4(0)`. Note that `vec2(0)` is also the valid projection of the optical axis, so use the C status API when you need to distinguish failure from a center-axis hit. Valid rays are unit vectors (forward is `-z`).
-- Direction magnitude is ignored by `vd_forward_ndc` and `vd_direct_clip`; outputs do not depend on input magnitude. Clip `w` is view-space depth, so callers should normalize camera-local vertex positions before using `vd_direct_clip` if they need magnitude-independent clip coordinates.
+- The snippets validate the same ranges as the C API for values passed to them: aspect in `[VD_MIN_ASPECT, VD_MAX_ASPECT]`, scales finite and `>= 1e-6`, valid projection indices, finite inputs, finite blend in `[0, 1]`, and `near_plane > 0` with `far_plane > near_plane`. They do not receive `hfov_deg`, so that projector field is validated only by the C API/constructors.
+- Sentinel values on failure: `vd_screen_to_ray` returns `vec3(0)`; `vd_forward_ndc` returns `vec2(0)`; `vd_direct_clip` returns `vec4(0)`. Note that `vec2(0)` is also the valid projection of the optical axis, so use the C status API when you need to distinguish failure from a center-axis hit. Valid rays are unit vectors (forward is `-z`). Treat `vd_direct_clip`'s `vec4(0)` as a failure sentinel: test for it and discard/degenerate the primitive or substitute an off-frustum position (such as `vec4(2.0, 2.0, 2.0, 1.0)`); do not rely on uploading `w = 0` as a portable clipping mechanism.
+- Direction magnitude is ignored by `vd_forward_ndc`, so its NDC x/y outputs are invariant to direction scale. `vd_direct_clip` also normalizes direction for x/y NDC mapping, but its full clip output depends on view-space position: clip x/y/w depend on depth and clip z also depends on depth. Normalize camera-local positions beforehand if magnitude-independent clip coordinates are required.
 - The snippets are self-contained declarations with `vd_` internal helpers. Keep `vd_glsl_ray()` ahead of `vd_glsl_direct()` so forward-blending helpers are defined.
 
 ### Direct vertex shader
@@ -245,7 +253,7 @@ void main() {
 }
 ```
 
-Reflect the same plane validation in your renderer (finite `near > 0`, `far > near`). Since the projection is nonlinear, even flat surfaces curve on screen, so tessellate geometry finely enough before direct rasterization. `vd_projector_curvature` returns a relative hint (0 for rectilinear, higher values want denser subdivision near the camera), not a required mesh resolution. `vd_direct_clip` returns `vec4(0)` for invalid or behind vertices; upload it as-is (or discard the primitive on your side). Note that clip-space depth remains standard; only x/y are nonlinear, so depth interpolation across a tessellated triangle is still linear in clip space.
+Reflect the same plane validation in your renderer (finite `near > 0`, `far > near`). Since the projection is nonlinear, even flat surfaces curve on screen, so tessellate geometry finely enough before direct rasterization. `vd_projector_curvature` returns a relative hint (0 for rectilinear, higher values want denser subdivision near the camera), not a required mesh resolution. `vd_direct_clip` returns `vec4(0)` for invalid or behind vertices; test for that sentinel and discard/degenerate the primitive or substitute an off-frustum position instead of relying on uploading `w = 0`. Note that clip-space depth remains standard; only x/y are nonlinear, so depth interpolation across a tessellated triangle is still linear in clip space.
 
 ### Inverse warp fragment shader
 

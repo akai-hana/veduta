@@ -324,7 +324,9 @@ static int inverse_component(
 }
 
 /* Inverse mapping for the projector's resolved projection or blend.
- * Output is a unit forward-positive ray. Returns 0 when out of domain. */
+ * A single projection returns a unit forward-positive ray; a blend returns
+ * an unnormalized convex mix that callers normalize or treat as
+ * scale-invariant. Returns 0 when out of domain. */
 static int mix_ray_fwd(
     const vd_projector *projector,
     float cx,
@@ -411,9 +413,10 @@ static int normalize3(const float in[3], float out[3])
 }
 
 /*
- * Forward mapping for a single projection. Input is camera-local view space
- * (forward is -z). Output is unscaled display coordinates c, before the y
- * aspect multiply.
+ * Forward mapping for a single projection. Input is a forward-positive
+ * vector (x right, y up, z forward), the opposite z convention from public
+ * camera-local coordinates. Output is unscaled display coordinates c, before
+ * the y aspect multiply.
  */
 static vd_status forward_component(
     const vd_projector *projector,
@@ -515,7 +518,8 @@ static float dot3(const float a[3], const float b[3])
 }
 
 /* Solve the blended inverse mapping for c such that mix(ray_a, ray_b) is
- * parallel to the target camera-local direction. Returns VD_OK on success. */
+ * parallel to the target forward-positive direction. Returns VD_OK on
+ * success. */
 static vd_status forward_blend(
     const vd_projector *projector,
     const float p[3],

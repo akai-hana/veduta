@@ -1,0 +1,436 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * Optional runtime parity check: evaluate the embedded GLSL snippets on a
+ * real OpenGL 3.3 context and compare their outputs with the C API.
+ *
+ * Returns 77 (skip) when GLFW/OpenGL cannot create a hidden context, so the
+ * test can stay optional in headless environments.
+ */
+
+#define GL_GLEXT_PROTOTYPES 1
+#include "veduta.h"
+
+#include <GLFW/glfw3.h>
+#include <GL/gl.h>
+#include <GL/glext.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures = 0;
+
+static void check_close_vec4(const char *label, const float expected[4],
+                             const float actual[4])
+{
+    for (int i = 0; i < 4; i++) {
+        double tol = 2e-3 * (1.0 + fabs((double)expected[i]));
+        if (!isfinite(actual[i]) || fabs((double)actual[i] - expected[i]) > tol) {
+            fprintf(stderr,
+                    "FAIL %s component %d: C=%.9g GLSL=%.9g tol=%.3g\n",
+                    label, i, expected[i], actual[i], tol);
+            failures++;
+            return;
+        }
+    }
+}
+
+static GLuint compile_shader(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[4096];
+        GLsizei len = 0;
+        glGetShaderInfoLog(shader, (GLsizei)sizeof(log), &len, log);
+        log[len < (GLsizei)sizeof(log) - 1 ? len : (GLsizei)sizeof(log) - 1] = '\0';
+        fprintf(stderr, "GLSL compile error:\n%s\n", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+static GLuint make_program(void)
+{
+    static const char *const vertex_source =
+        "#version 330 core\n"
+        "void main() {\n"
+        "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+        "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+        "}\n";
+    static const char *const prefix = "#version 330 core\n";
+    static const char *const suffix =
+        "\n"
+        "uniform int uMode;\n"
+        "uniform vec2 uNdc;\n"
+        "uniform vec3 uDir;\n"
+        "uniform vec3 uViewPos;\n"
+        "uniform float uAspect;\n"
+        "uniform vec4 uScales;\n"
+        "uniform ivec2 uProj;\n"
+        "uniform float uBlend;\n"
+        "uniform float uNear;\n"
+        "uniform float uFar;\n"
+        "out vec4 fragColor;\n"
+        "void main() {\n"
+        "    if (uMode == 0) {\n"
+        "        vec3 ray = vd_screen_to_ray(\n"
+        "            uNdc, uAspect, uScales, uProj, uBlend);\n"
+        "        fragColor = vec4(ray, 0.0);\n"
+        "    } else if (uMode == 1) {\n"
+        "        vec2 ndc = vd_forward_ndc(\n"
+        "            uDir, uAspect, uScales, uProj, uBlend);\n"
+        "        fragColor = vec4(ndc, 0.0, 0.0);\n"
+        "    } else {\n"
+        "        fragColor = vd_direct_clip(\n"
+        "            uViewPos, uAspect, uScales, uProj, uBlend, uNear, uFar);\n"
+        "    }\n"
+        "}\n";
+
+    const char *ray = vd_glsl_ray();
+    const char *direct = vd_glsl_direct();
+    size_t len = strlen(prefix) + strlen(ray) + 1 + strlen(direct) +
+                 strlen(suffix) + 1;
+    char *fragment_source = malloc(len);
+    if (fragment_source == NULL) return 0;
+
+    size_t pos = 0;
+    memcpy(fragment_source + pos, prefix, strlen(prefix));
+    pos += strlen(prefix);
+    memcpy(fragment_source + pos, ray, strlen(ray));
+    pos += strlen(ray);
+    fragment_source[pos++] = '\n';
+    memcpy(fragment_source + pos, direct, strlen(direct));
+    pos += strlen(direct);
+    memcpy(fragment_source + pos, suffix, strlen(suffix) + 1);
+
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_source);
+    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_source);
+    free(fragment_source);
+    if (vs == 0 || fs == 0) {
+        if (vs != 0) glDeleteShader(vs);
+        if (fs != 0) glDeleteShader(fs);
+        return 0;
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[4096];
+        GLsizei len_log = 0;
+        glGetProgramInfoLog(program, (GLsizei)sizeof(log), &len_log, log);
+        log[len_log < (GLsizei)sizeof(log) - 1 ? len_log
+                                               : (GLsizei)sizeof(log) - 1] = '\0';
+        fprintf(stderr, "GLSL link error:\n%s\n", log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+typedef struct Renderer {
+    GLuint program;
+    GLuint framebuffer;
+    GLuint texture;
+    GLuint vao;
+    GLint mode;
+    GLint ndc;
+    GLint dir;
+    GLint view_pos;
+    GLint aspect;
+    GLint scales;
+    GLint proj;
+    GLint blend;
+    GLint near_plane;
+    GLint far_plane;
+} Renderer;
+
+static int renderer_init(Renderer *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->program = make_program();
+    if (r->program == 0) return 0;
+
+    r->mode = glGetUniformLocation(r->program, "uMode");
+    r->ndc = glGetUniformLocation(r->program, "uNdc");
+    r->dir = glGetUniformLocation(r->program, "uDir");
+    r->view_pos = glGetUniformLocation(r->program, "uViewPos");
+    r->aspect = glGetUniformLocation(r->program, "uAspect");
+    r->scales = glGetUniformLocation(r->program, "uScales");
+    r->proj = glGetUniformLocation(r->program, "uProj");
+    r->blend = glGetUniformLocation(r->program, "uBlend");
+    r->near_plane = glGetUniformLocation(r->program, "uNear");
+    r->far_plane = glGetUniformLocation(r->program, "uFar");
+    if (r->mode < 0 || r->ndc < 0 || r->dir < 0 || r->view_pos < 0 ||
+        r->aspect < 0 || r->scales < 0 || r->proj < 0 || r->blend < 0 ||
+        r->near_plane < 0 || r->far_plane < 0) {
+        fprintf(stderr, "missing GLSL uniform location\n");
+        return 0;
+    }
+
+    glGenFramebuffers(1, &r->framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, r->framebuffer);
+    glGenTextures(1, &r->texture);
+    glBindTexture(GL_TEXTURE_2D, r->texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1, 1, 0,
+                 GL_RGBA, GL_FLOAT, NULL);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, r->texture, 0);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "RGBA32F framebuffer incomplete\n");
+        return 0;
+    }
+
+    glGenVertexArrays(1, &r->vao);
+    glBindVertexArray(r->vao);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_DITHER);
+    glViewport(0, 0, 1, 1);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glUseProgram(r->program);
+    return 1;
+}
+
+static void renderer_upload_lens(const Renderer *r, const vd_projector *p)
+{
+    glUseProgram(r->program);
+    glUniform1f(r->aspect, p->aspect);
+    glUniform4f(r->scales, p->scale[0], p->scale[1],
+                p->scale[2], p->scale[3]);
+    glUniform2i(r->proj, (GLint)p->projection_a, (GLint)p->projection_b);
+    glUniform1f(r->blend, p->blend);
+}
+
+static void renderer_read(float out[4])
+{
+    glFinish();
+    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, out);
+    glFinish();
+}
+
+static void check_inverse(const Renderer *r, const vd_projector *p,
+                          float ndc_x, float ndc_y, const char *label)
+{
+    float expected_ray[3];
+    vd_screen_to_ray(p, ndc_x, ndc_y, expected_ray);
+    float expected[4] = {
+        expected_ray[0], expected_ray[1], expected_ray[2], 0.0f
+    };
+
+    glUniform1i(r->mode, 0);
+    glUniform2f(r->ndc, ndc_x, ndc_y);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    float actual[4];
+    renderer_read(actual);
+    check_close_vec4(label, expected, actual);
+}
+
+static void check_forward(const Renderer *r, const vd_projector *p,
+                          const float dir[3], const char *label)
+{
+    float out_x = 0.0f, out_y = 0.0f;
+    vd_project_direction(p, dir[0], dir[1], dir[2], &out_x, &out_y);
+    float expected[4] = { out_x, out_y, 0.0f, 0.0f };
+
+    glUniform1i(r->mode, 1);
+    glUniform3f(r->dir, dir[0], dir[1], dir[2]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    float actual[4];
+    renderer_read(actual);
+    check_close_vec4(label, expected, actual);
+}
+
+static void check_clip(const Renderer *r, const vd_projector *p,
+                       const float pos[3], float near_plane, float far_plane,
+                       const char *label)
+{
+    float expected[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    vd_project_clip(p, pos[0], pos[1], pos[2],
+                    near_plane, far_plane, expected);
+
+    glUniform1i(r->mode, 2);
+    glUniform3f(r->view_pos, pos[0], pos[1], pos[2]);
+    glUniform1f(r->near_plane, near_plane);
+    glUniform1f(r->far_plane, far_plane);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    float actual[4];
+    renderer_read(actual);
+    check_close_vec4(label, expected, actual);
+}
+
+static void run_cases(const Renderer *r, const vd_projector *p,
+                      const char *name)
+{
+    char label[160];
+    const float ndc_samples[][2] = {
+        { 0.0f, 0.0f },
+        { 0.35f, -0.45f },
+        { -0.88f, 0.77f },
+        { 1.0f, 1.0f },
+        { -1.0f, -1.0f },
+        { 0.0f, 1.5f },
+        { 1e30f, 1e30f },
+        { NAN, 0.0f },
+    };
+    for (size_t i = 0; i < sizeof(ndc_samples) / sizeof(ndc_samples[0]); i++) {
+        snprintf(label, sizeof(label), "%s screen[%zu]", name, i);
+        check_inverse(r, p, ndc_samples[i][0], ndc_samples[i][1], label);
+    }
+
+    const float dir_samples[][3] = {
+        { 0.0f, 0.0f, -1.0f },
+        { 0.3f, 0.4f, -0.8f },
+        { 0.7f, -0.5f, 0.2f },
+        { 0.0f, 0.0f, 1.0f },
+        { 1.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, 0.0f },
+        { 0.0f, 0.0f, 0.0f },
+        { 1e30f, 1e30f, 1e30f },
+        { NAN, 0.0f, -1.0f },
+    };
+    for (size_t i = 0; i < sizeof(dir_samples) / sizeof(dir_samples[0]); i++) {
+        snprintf(label, sizeof(label), "%s forward[%zu]", name, i);
+        check_forward(r, p, dir_samples[i], label);
+    }
+
+    const float pos_samples[][3] = {
+        { 0.0f, 0.0f, -1.0f },
+        { 1.0f, 2.0f, -10.0f },
+        { 0.0f, 0.0f, -0.01f },
+        { 0.0f, 0.0f, 1.0f },
+        { 0.0f, 0.0f, 0.0f },
+        { NAN, 0.0f, -1.0f },
+    };
+    for (size_t i = 0; i < sizeof(pos_samples) / sizeof(pos_samples[0]); i++) {
+        snprintf(label, sizeof(label), "%s clip[%zu]", name, i);
+        check_clip(r, p, pos_samples[i], 0.1f, 100.0f, label);
+    }
+
+    const struct {
+        float near_plane;
+        float far_plane;
+    } plane_samples[] = {
+        { 0.1f, 100.0f },
+        { 1.0f, 10.0f },
+        { 0.0f, 100.0f },
+        { -1.0f, 100.0f },
+        { 100.0f, 100.0f },
+        { 100.0f, 10.0f },
+        { NAN, 100.0f },
+        { 0.1f, NAN },
+        { 0.1f, INFINITY },
+    };
+    const float center_pos[3] = { 0.3f, -0.2f, -5.0f };
+    for (size_t i = 0; i < sizeof(plane_samples) / sizeof(plane_samples[0]); i++) {
+        snprintf(label, sizeof(label), "%s planes[%zu]", name, i);
+        check_clip(r, p, center_pos,
+                   plane_samples[i].near_plane, plane_samples[i].far_plane,
+                   label);
+    }
+}
+
+int main(void)
+{
+    if (!glfwInit()) {
+        fprintf(stderr, "skip: GLFW initialization unavailable\n");
+        return 77;
+    }
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow *window = glfwCreateWindow(16, 16, "veduta-glsl-parity",
+                                          NULL, NULL);
+    if (window == NULL) {
+        fprintf(stderr, "skip: OpenGL 3.3 context unavailable\n");
+        glfwTerminate();
+        return 77;
+    }
+    glfwMakeContextCurrent(window);
+
+    Renderer renderer;
+    if (!renderer_init(&renderer)) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
+
+    const float aspect = 16.0f / 9.0f;
+    struct {
+        const char *name;
+        vd_projection a;
+        vd_projection b;
+        float blend;
+        float hfov;
+        float aspect;
+    } lens_cases[] = {
+        { "rect", VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 70.0f, aspect },
+        { "panini", VD_PANINI, VD_PANINI, 0.0f, 140.0f, aspect },
+        { "stereo", VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 120.0f, 1.0f },
+        { "mercator", VD_MERCATOR, VD_MERCATOR, 0.0f, 300.0f, 1.6f },
+        { "equirect", VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 360.0f, 2.0f },
+        { "rect_panini", VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, 1.6f },
+        { "panini_mercator", VD_PANINI, VD_MERCATOR, 0.5f, 200.0f, 1.6f },
+        { "stereo_equirect", VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.6f, 90.0f, 1.0f },
+    };
+    for (size_t i = 0; i < sizeof(lens_cases) / sizeof(lens_cases[0]); i++) {
+        vd_projector p = vd_projector_create(
+            lens_cases[i].a, lens_cases[i].b, lens_cases[i].blend,
+            lens_cases[i].hfov, lens_cases[i].aspect);
+        renderer_upload_lens(&renderer, &p);
+        run_cases(&renderer, &p, lens_cases[i].name);
+    }
+
+    /* Malformed values that GLSL receives directly must produce the same
+     * zero sentinels as the C validation. */
+    vd_projector bad = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    bad.blend = -0.5f;
+    renderer_upload_lens(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_blend");
+
+    bad = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.5f, 120.0f, aspect);
+    bad.aspect = NAN;
+    renderer_upload_lens(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_aspect");
+
+    bad = vd_projector_create(
+        VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 100.0f, aspect);
+    bad.scale[2] = 0.0f;
+    renderer_upload_lens(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_scale");
+
+    bad = vd_projector_create(
+        VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 100.0f, aspect);
+    bad.projection_a = (vd_projection)9;
+    renderer_upload_lens(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_projection");
+
+    glfwMakeContextCurrent(NULL);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+
+    if (failures != 0) {
+        fprintf(stderr, "%d GLSL parity check(s) failed\n", failures);
+        return 1;
+    }
+    printf("GLSL runtime parity tests passed\n");
+    return 0;
+}

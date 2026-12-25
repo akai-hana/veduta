@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.16)
 project(veduta VERSION 0.1.0 LANGUAGES C)
 
@@ -11,6 +12,8 @@ else()
 endif()
 
 option(VEDUTA_BUILD_TESTS "Build Veduta tests" ${VEDUTA_IS_TOP_LEVEL})
+option(VEDUTA_BUILD_GL_PARITY_TESTS
+    "Build optional OpenGL/GLFW runtime GLSL parity test when available" ON)
 option(VEDUTA_ENABLE_SANITIZERS "Build tests with AddressSanitizer/UBSan" OFF)
 set(VEDUTA_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/veduta"
     CACHE STRING "Install directory for the CMake package files")
@@ -122,8 +125,30 @@ if(VEDUTA_BUILD_TESTS)
     if(UNIX)
         add_test(NAME veduta_version
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_version.sh)
+        add_test(NAME veduta_glsl_sync
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl_sync.sh)
         add_test(NAME veduta_glsl
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_glsl.sh
                     $<TARGET_FILE:test_veduta>)
+    endif()
+    if(UNIX AND NOT APPLE AND VEDUTA_BUILD_GL_PARITY_TESTS)
+        find_package(OpenGL QUIET)
+        find_path(GLFW_INCLUDE_DIR GLFW/glfw3.h)
+        find_library(GLFW_LIBRARY NAMES glfw glfw3)
+        if(OpenGL_FOUND AND GLFW_INCLUDE_DIR AND GLFW_LIBRARY)
+            add_executable(test_glsl_parity tests/test_glsl_parity.c)
+            set_target_properties(test_glsl_parity PROPERTIES
+                C_STANDARD 99
+                C_STANDARD_REQUIRED YES
+                C_EXTENSIONS NO
+            )
+            veduta_enable_warnings(test_glsl_parity)
+            target_include_directories(test_glsl_parity PRIVATE ${GLFW_INCLUDE_DIR})
+            target_link_libraries(test_glsl_parity PRIVATE
+                veduta OpenGL::GL ${GLFW_LIBRARY})
+            add_test(NAME veduta_glsl_parity COMMAND test_glsl_parity)
+            set_tests_properties(veduta_glsl_parity PROPERTIES
+                SKIP_RETURN_CODE 77)
+        endif()
     endif()
 endif()

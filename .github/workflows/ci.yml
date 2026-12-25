@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install GLSL validator
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Install GLSL validator and optional GL test dependencies
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 libglfw3-dev libgl1-mesa-dev
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -32,7 +32,7 @@ jobs:
         with:
           version: 0.17.1
       - name: Install GLSL validator
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3
       - name: Test
         run: zig build test
       - name: Build
