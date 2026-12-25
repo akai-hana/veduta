@@ -133,9 +133,15 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        if not any(
-            path.name in ("veduta.lib", "libveduta.a") for path in installed
-        ):
+        library = next(
+            (
+                path
+                for path in installed
+                if path.name in ("veduta.lib", "libveduta.a")
+            ),
+            None,
+        )
+        if library is None:
             print("installed static library missing", file=sys.stderr)
             return 1
 
@@ -206,34 +212,45 @@ def main() -> int:
                 run([pkg_config, "--libs", "--static", "veduta"], env=env),
                 posix=(os.name != "nt"),
             )
-            compiler = (
-                os.environ.get("CC")
-                or shutil.which("cc")
-                or shutil.which("gcc")
-                or shutil.which("clang")
-            )
-            if compiler is None:
-                print("pkg-config metadata verified; no C compiler for consumer")
-            else:
-                executable = scratch / ("consumer-pkg" + (".exe" if os.name == "nt" else ""))
-                run(
-                    [
-                        compiler,
-                        *cflags,
-                        str(source / "main.c"),
-                        "-o",
-                        str(executable),
-                        *libs,
-                    ]
+            if os.name == "nt" and library.name == "veduta.lib":
+                # The pkg-config library was built with MSVC; a MinGW `cc`
+                # found on PATH is ABI-incompatible. The CMake consumer above
+                # already linked and ran against the installed library with
+                # the matching toolchain.
+                print(
+                    "pkg-config metadata verified; MSVC link consumer skipped"
                 )
-                output = run([str(executable)]).strip()
-                if output != "rectilinear":
-                    print(
-                        f"pkg-config consumer printed {output!r}, "
-                        "expected 'rectilinear'",
-                        file=sys.stderr,
+            else:
+                compiler = (
+                    os.environ.get("CC")
+                    or shutil.which("cc")
+                    or shutil.which("gcc")
+                    or shutil.which("clang")
+                )
+                if compiler is None:
+                    print("pkg-config metadata verified; no C compiler for consumer")
+                else:
+                    executable = scratch / (
+                        "consumer-pkg" + (".exe" if os.name == "nt" else "")
                     )
-                    return 1
+                    run(
+                        [
+                            compiler,
+                            *cflags,
+                            str(source / "main.c"),
+                            "-o",
+                            str(executable),
+                            *libs,
+                        ]
+                    )
+                    output = run([str(executable)]).strip()
+                    if output != "rectilinear":
+                        print(
+                            f"pkg-config consumer printed {output!r}, "
+                            "expected 'rectilinear'",
+                            file=sys.stderr,
+                        )
+                        return 1
 
     print("installed package consumers passed")
     return 0
