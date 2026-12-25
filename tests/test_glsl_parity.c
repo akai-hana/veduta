@@ -14,6 +14,7 @@
 #if defined(__APPLE__)
 #include <OpenGL/gl3.h>
 #elif defined(_WIN32)
+#include <windows.h>
 #include <GL/gl.h>
 #else
 #define GL_GLEXT_PROTOTYPES 1

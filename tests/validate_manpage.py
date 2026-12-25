@@ -32,7 +32,7 @@ def main() -> int:
     text = PAGE.read_text(encoding="utf-8")
     required = {
         "document date": r"^\.Dd\b",
-        "title header": r"^\.Dt\s+veduta\s+3\b",
+        "title header": r"^\.Dt\s+(?i:veduta)\s+3\b",
         "NAME section": r"^\.Sh\s+NAME\b",
         "SYNOPSIS section": r"^\.Sh\s+SYNOPSIS\b",
         "DESCRIPTION section": r"^\.Sh\s+DESCRIPTION\b",

@@ -1,7 +1,7 @@
 .\" SPDX-License-Identifier: MPL-2.0
 .Dd December 25, 2026
 .Dt VEDUTA 3
-.Os Veduta 1.0.0
+.Os Veduta 1.0.1
 .Sh NAME
 .Nm veduta
 .Nd nonlinear camera projections for C99 and GLSL 330
@@ -9,7 +9,7 @@
 .In veduta.h
 .Fd #define VD_VERSION_MAJOR 1
 .Fd #define VD_VERSION_MINOR 0
-.Fd #define VD_VERSION_PATCH 0
+.Fd #define VD_VERSION_PATCH 1
 .Ft const vd_projection_info *
 .Fn vd_projection_info_get "vd_projection projection"
 .Ft float
@@ -88,7 +88,7 @@ Output buffers must not alias input buffers or each other.
 .It Version
 .Dv VD_VERSION_MAJOR = 1 ,
 .Dv VD_VERSION_MINOR = 0 ,
-.Dv VD_VERSION_PATCH = 0 .
+.Dv VD_VERSION_PATCH = 1 .
 .It Horizontal FOV
 .Dv VD_MIN_HFOV_DEG = 1 ,
 .Dv VD_MAX_HFOV_DEG = 360 .
@@ -585,6 +585,7 @@ gl_Position = clip;
 The library targets ISO C99 and IEEE 754 floating point.
 The shaders target GLSL 330.
 .Sh HISTORY
+Veduta 1.0.1 fixes Windows test-suite portability.
 Veduta 1.0.0 is the first stable release.
 Previous development versions were 0.1.0.
 .Sh AUTHORS

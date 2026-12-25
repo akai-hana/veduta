@@ -21,7 +21,7 @@ extern "C" {
 
 #define VD_VERSION_MAJOR 1
 #define VD_VERSION_MINOR 0
-#define VD_VERSION_PATCH 0
+#define VD_VERSION_PATCH 1
 
 /* Sanitization bounds; GLSL enforces the same runtime ranges. */
 #define VD_MIN_HFOV_DEG 1.0f
