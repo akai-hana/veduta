@@ -23,12 +23,38 @@ test "binding constants and GLSL snippets" {
     try std.testing.expect(std.mem.indexOf(u8, direct, "uniform") == null);
 }
 
+test "projection-aware FOV conversions" {
+    const aspect: f32 = 16.0 / 9.0;
+    const vfov = vd.c.vd_projection_hfov_to_vfov(vd.stereographic, 100.0, aspect);
+    const hfov = vd.c.vd_projection_vfov_to_hfov(vd.stereographic, vfov, aspect);
+    try std.testing.expectApproxEqAbs(hfov, 100.0, 1e-3);
+
+    try std.testing.expectEqual(
+        vd.c.vd_projection_hfov_to_vfov(vd.mercator, 90.0, aspect),
+        vd.c.vd_projection_hfov_to_vfov(vd.mercator, std.math.nan(f32), aspect),
+    );
+    try std.testing.expectEqual(
+        vd.c.vd_projection_hfov_to_vfov(vd.panini, 90.0, aspect),
+        vd.c.vd_projection_hfov_to_vfov(vd.panini, std.math.nan(f32), aspect),
+    );
+    try std.testing.expect(
+        vd.c.vd_projection_vfov_to_hfov(vd.rectilinear, 200.0, aspect) <=
+            vd.max_hfov_deg,
+    );
+    try std.testing.expect(vd.c.vd_projection_hfov_to_vfov(vd.equirectangular, 100.0, aspect) >=
+        vd.min_vfov_deg);
+    try std.testing.expect(vd.c.vd_projection_hfov_to_vfov(vd.equirectangular, 100.0, aspect) <=
+        vd.max_vfov_deg);
+}
+
 test "zig binding basics" {
     const aspect: f32 = 16.0 / 9.0;
     const projector = vd.c.vd_projector_auto(100.0, aspect);
     try std.testing.expect(vd.c.vd_projector_direct_supported(&projector) == 0);
+    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&projector) == 1);
     const rectilinear = vd.c.vd_projector_auto(70.0, aspect);
     try std.testing.expect(vd.c.vd_projector_direct_supported(&rectilinear) == 1);
+    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&rectilinear) == 1);
 
     var ray: [3]f32 = .{ 0, 0, 0 };
     try std.testing.expect(vd.c.vd_screen_to_ray(&projector, 0.0, 0.0, &ray) == vd.ok);
@@ -92,6 +118,7 @@ test "projector sanitization and malformed rejection" {
     try std.testing.expectEqual(@as(f32, 0.0), y);
     try std.testing.expect(vd.c.vd_projector_curvature(&bad) == 0.0);
     try std.testing.expect(vd.c.vd_projector_direct_supported(&bad) == 0);
+    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&bad) == 0);
 }
 
 test "statuses, auto curve, and clip validation" {

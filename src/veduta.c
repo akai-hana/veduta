@@ -120,6 +120,97 @@ float vd_vfov_to_hfov(float vfov_deg, float aspect)
     return clampf(h * VD_RAD2DEG, VD_MIN_HFOV_DEG, VD_FOV_HELPER_MAX_DEG);
 }
 
+static float sanitize_vfov(float vfov_deg)
+{
+    if (isnan(vfov_deg)) return 90.0f;
+    return clampf(vfov_deg, VD_MIN_VFOV_DEG, VD_MAX_VFOV_DEG);
+}
+
+static vd_projection projection_or_rectilinear(vd_projection projection)
+{
+    return valid_projection(projection) ? projection : VD_RECTILINEAR;
+}
+
+float vd_projection_hfov_to_vfov(
+    vd_projection projection,
+    float hfov_deg,
+    float aspect)
+{
+    projection = projection_or_rectilinear(projection);
+    float scale = vd_projection_scale(projection, hfov_deg);
+    float y = scale / sanitize_aspect(aspect);
+    float vfov;
+
+    switch (projection) {
+    case VD_STEREOGRAPHIC:
+        vfov = 4.0f * atanf(y);
+        break;
+    case VD_MERCATOR:
+        vfov = 4.0f * atanf(tanhf(y * 0.5f));
+        break;
+    case VD_EQUIRECTANGULAR:
+        vfov = 2.0f * fminf(y, VD_PI * 0.5f);
+        break;
+    case VD_PANINI:
+    case VD_RECTILINEAR:
+    default:
+        vfov = 2.0f * atanf(y);
+        break;
+    }
+
+    return clampf(vfov * VD_RAD2DEG, VD_MIN_VFOV_DEG, VD_MAX_VFOV_DEG);
+}
+
+float vd_projection_vfov_to_hfov(
+    vd_projection projection,
+    float vfov_deg,
+    float aspect)
+{
+    projection = projection_or_rectilinear(projection);
+    const vd_projection_info *info = vd_projection_info_get(projection);
+    float aspect_safe = sanitize_aspect(aspect);
+    float vfov = sanitize_vfov(vfov_deg);
+    float vfov_rad = vfov * VD_DEG2RAD;
+    float scale;
+
+    switch (projection) {
+    case VD_STEREOGRAPHIC:
+        if (vfov >= VD_MAX_VFOV_DEG) return info->max_hfov_deg;
+        scale = tanf(vfov_rad * 0.25f) * aspect_safe;
+        if (!isfinite(scale)) return info->max_hfov_deg;
+        return clampf(4.0f * atanf(scale) * VD_RAD2DEG,
+                      VD_MIN_HFOV_DEG, info->max_hfov_deg);
+    case VD_MERCATOR: {
+        if (vfov >= 180.0f) return info->max_hfov_deg;
+        float t = tanf(vfov_rad * 0.25f);
+        if (!isfinite(t) || t >= 1.0f) return info->max_hfov_deg;
+        float y = 2.0f * atanhf(t);
+        scale = y * aspect_safe;
+        if (!isfinite(scale)) return info->max_hfov_deg;
+        return clampf(2.0f * scale * VD_RAD2DEG,
+                      VD_MIN_HFOV_DEG, info->max_hfov_deg);
+    }
+    case VD_EQUIRECTANGULAR:
+        if (vfov > 180.0f) return info->max_hfov_deg;
+        scale = (vfov_rad * 0.5f) * aspect_safe;
+        return clampf(2.0f * scale * VD_RAD2DEG,
+                      VD_MIN_HFOV_DEG, info->max_hfov_deg);
+    case VD_PANINI:
+        if (vfov >= 180.0f) return info->max_hfov_deg;
+        scale = tanf(vfov_rad * 0.5f) * aspect_safe;
+        if (!isfinite(scale)) return info->max_hfov_deg;
+        return clampf(4.0f * atanf(scale * 0.5f) * VD_RAD2DEG,
+                      VD_MIN_HFOV_DEG, info->max_hfov_deg);
+    case VD_RECTILINEAR:
+    default:
+        if (vfov >= 180.0f) return info->max_hfov_deg;
+        scale = tanf(vfov_rad * 0.5f) * aspect_safe;
+        if (!isfinite(scale)) return info->max_hfov_deg;
+        return clampf(2.0f * atanf(scale) * VD_RAD2DEG,
+                      VD_MIN_HFOV_DEG, info->max_hfov_deg);
+    }
+}
+
 float vd_projection_scale(vd_projection projection, float hfov_deg)
 {
     if (!valid_projection(projection)) projection = VD_RECTILINEAR;
@@ -678,14 +769,8 @@ vd_status vd_project_clip(
     return VD_OK;
 }
 
-int vd_projector_direct_supported(const vd_projector *projector)
+static int direct_mapping_grid_safe(const vd_projector *projector)
 {
-    if (!projector_is_valid(projector)) return 0;
-
-    /* Direct clip interpolation is exact only for rectilinear projection;
-     * nonlinear and blended lenses need the inverse-ray warp fallback. */
-    if (vd_projector_curvature(projector) > 0.0f) return 0;
-
     const int steps = VD_DIRECT_GRID_STEPS;
     for (int iy = 0; iy <= steps; iy++) {
         float ndc_y = (float)iy / (float)steps * 2.0f - 1.0f;
@@ -709,4 +794,21 @@ int vd_projector_direct_supported(const vd_projector *projector)
         }
     }
     return 1;
+}
+
+int vd_projector_direct_supported(const vd_projector *projector)
+{
+    if (!projector_is_valid(projector)) return 0;
+
+    /* Untessellated clip interpolation is exact only for rectilinear
+     * projection; nonlinear and blended lenses use the tessellated path or
+     * the inverse-ray warp fallback. */
+    if (vd_projector_curvature(projector) > 0.0f) return 0;
+    return direct_mapping_grid_safe(projector);
+}
+
+int vd_projector_direct_mapping_supported(const vd_projector *projector)
+{
+    if (!projector_is_valid(projector)) return 0;
+    return direct_mapping_grid_safe(projector);
 }

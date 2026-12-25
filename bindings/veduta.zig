@@ -56,6 +56,8 @@ pub const info_poles = c.VD_INFO_POLES;
 // Shared sanitization bounds and auto-curve breakpoints.
 pub const min_hfov_deg = c.VD_MIN_HFOV_DEG;
 pub const max_hfov_deg = c.VD_MAX_HFOV_DEG;
+pub const min_vfov_deg = c.VD_MIN_VFOV_DEG;
+pub const max_vfov_deg = c.VD_MAX_VFOV_DEG;
 pub const min_aspect = c.VD_MIN_ASPECT;
 pub const max_aspect = c.VD_MAX_ASPECT;
 pub const auto_rectilinear_max_hfov = c.VD_AUTO_RECTILINEAR_MAX_HFOV;

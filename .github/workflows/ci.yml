@@ -11,18 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install GLSL validator and optional GL test dependencies
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 libglfw3-dev libgl1-mesa-dev
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools python3 libglfw3-dev libgl1-mesa-dev xvfb
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build --output-on-failure
       - name: Sanitizer tests
         run: |
           cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DVEDUTA_ENABLE_SANITIZERS=ON
           cmake --build build-san --parallel
-          ctest --test-dir build-san --output-on-failure
+          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build-san --output-on-failure
 
   zig:
     runs-on: ubuntu-latest

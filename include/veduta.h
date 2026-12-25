@@ -40,9 +40,13 @@ extern "C" {
 #define VD_VERSION_MINOR 1
 #define VD_VERSION_PATCH 0
 
-/* Input sanitization bounds shared with the GLSL snippets. */
+/* Input sanitization bounds. The GLSL snippets enforce the same aspect,
+ * scale, projection, blend, and finite-input ranges as the C mapping API;
+ * the vertical FOV bounds apply to the projection-aware FOV conversions. */
 #define VD_MIN_HFOV_DEG 1.0f
 #define VD_MAX_HFOV_DEG 360.0f
+#define VD_MIN_VFOV_DEG 0.001f
+#define VD_MAX_VFOV_DEG 360.0f
 #define VD_MIN_ASPECT 0.001f
 #define VD_MAX_ASPECT 1000.0f
 
@@ -109,6 +113,35 @@ const vd_projection_info *vd_projection_info_get(vd_projection projection);
  * replaced by 90 degrees. */
 float vd_hfov_to_vfov(float hfov_deg, float aspect);
 float vd_vfov_to_hfov(float vfov_deg, float aspect);
+
+/* Projection-aware FOV conversions for a display aspect. Unlike the
+ * rectilinear helpers above, these account for each projection's mapping
+ * over the full supported FOV range:
+ *   - rectilinear and Panini: vfov = 2 atan(scale / aspect);
+ *   - stereographic:          vfov = 4 atan(scale / aspect);
+ *   - Mercator:               vfov = 4 atan(tanh(scale / (2*aspect)));
+ *   - equirectangular:        latitude extent, saturating at 180 degrees
+ *                             when the display reaches past the poles.
+ * Invalid projections fall back to rectilinear. Horizontal/vertical FOV
+ * inputs are sanitized as described above (NaN becomes 90 degrees, finite
+ * values clamped to [VD_MIN_HFOV_DEG, VD_MAX_HFOV_DEG] or
+ * [VD_MIN_VFOV_DEG, VD_MAX_VFOV_DEG]) and aspect is sanitized to
+ * [VD_MIN_ASPECT, VD_MAX_ASPECT]. The horizontal FOV is clamped to the
+ * projection's supported maximum; outputs are always finite and positive.
+ *
+ * vfov_to_hfov saturates unreachable vertical angles to the projection's
+ * maximum supported horizontal FOV: >= 180 degrees for rectilinear, Panini,
+ * and Mercator, >= 360 degrees for stereographic, and > 180 degrees for
+ * equirectangular. Other results are clamped to
+ * [VD_MIN_HFOV_DEG, projection max]. */
+float vd_projection_hfov_to_vfov(
+    vd_projection projection,
+    float hfov_deg,
+    float aspect);
+float vd_projection_vfov_to_hfov(
+    vd_projection projection,
+    float vfov_deg,
+    float aspect);
 
 /* Screen-to-ray scale in radians of projection space per NDC unit (before
  * aspect), clamped to the projection's supported horizontal FOV and to
@@ -204,18 +237,31 @@ vd_status vd_project_clip(
     float far_plane,
     float out_clip_xyzw[4]);
 
-/* Returns 1 when the lens is safe for a direct native-resolution raster
- * pass over the display: the resolved projection is purely rectilinear,
- * every display ray points forward, and the forward mapping round-trips
- * without crossing a seam or singularity. Nonlinear and blended lenses are
- * never direct-safe because off-screen vertices do not map linearly through
- * homogeneous clip space; use the inverse-ray warp fallback instead.
+/* Returns 1 when the lens is reported safe for a direct native-resolution
+ * raster pass without tessellating for projection curvature: the resolved
+ * projection is purely rectilinear, every display ray points forward, and
+ * the forward mapping round-trips without crossing a seam or singularity.
+ * Nonlinear and blended lenses return 0 here because clip-space interpolation
+ * across a triangle is only exact for a projective mapping; use
+ * vd_projector_direct_mapping_supported with tessellation, or the inverse-ray
+ * warp fallback.
  *
  * The check is heuristic: it samples a (VD_DIRECT_GRID_STEPS+1)^2 grid over
  * NDC [-1, 1], requires -ray.z > VD_DIRECT_MIN_FORWARD_Z at every sample, and
  * requires forward/inverse round-trip error <= VD_DIRECT_ROUNDTRIP_TOL.
  * NULL or malformed projectors return 0. */
 int vd_projector_direct_supported(const vd_projector *projector);
+
+/* Returns 1 when the forward/display mapping is finite, forward-facing, and
+ * round-trips over the same sampled display grid, regardless of projection
+ * curvature. This is intended for direct vertex clipping of tessellated
+ * nonlinear geometry: it can accept Panini, stereographic, Mercator, and
+ * blended lenses where vd_projector_direct_supported returns 0. Callers
+ * must still tessellate geometry finely enough for the nonlinear mapping,
+ * handle VD_BEHIND/VD_INVALID vertices, and avoid geometry crossing seams or
+ * singularities outside the sampled display region. NULL or malformed
+ * projectors return 0. */
+int vd_projector_direct_mapping_supported(const vd_projector *projector);
 
 /* GLSL 330 snippets. Functions take explicit values so the caller keeps
  * ownership of its uniforms:
