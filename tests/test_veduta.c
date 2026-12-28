@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#if defined(_MSC_VER)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "veduta.h"
 
 #include <math.h>

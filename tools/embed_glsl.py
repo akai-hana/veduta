@@ -56,11 +56,12 @@ def render() -> str:
     ]
 
     for name, paths in SOURCES:
-        data = b""
+        text = ""
         for path in paths:
-            data += path.read_bytes()
-        if data and not data.endswith(b"\n"):
-            data += b"\n"
+            text += path.read_text(encoding="utf-8")
+        if text and not text.endswith("\n"):
+            text += "\n"
+        data = text.encode("utf-8")
         parts.append(f"static const char {name}[] = {{")
         line = "    "
         for byte in data:

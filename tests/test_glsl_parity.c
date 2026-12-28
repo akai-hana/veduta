@@ -10,11 +10,13 @@
 #define GLFW_INCLUDE_NONE 1
 #include "veduta.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <GLFW/glfw3.h>
 #if defined(__APPLE__)
 #include <OpenGL/gl3.h>
 #elif defined(_WIN32)
-#include <windows.h>
 #include <GL/gl.h>
 #else
 #define GL_GLEXT_PROTOTYPES 1
