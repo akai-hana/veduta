@@ -40,13 +40,21 @@ jobs:
         run: .github/scripts/install_windows_deps.ps1 -Glfw
       - name: Configure (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DVEDUTA_WARNINGS_AS_ERRORS=ON
       - name: Configure (macOS)
         if: runner.os == 'macOS'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DVEDUTA_WARNINGS_AS_ERRORS=ON
+          -DCMAKE_PREFIX_PATH="$(brew --prefix)"
       - name: Configure (Windows)
         if: runner.os == 'Windows'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:GLFW_PREFIX"
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DVEDUTA_WARNINGS_AS_ERRORS=ON
+          "-DCMAKE_PREFIX_PATH=$env:GLFW_PREFIX"
       - name: Build
         run: cmake --build build --parallel --config Release
       - name: Test (Linux)
@@ -58,6 +66,57 @@ jobs:
       - name: Test (Windows)
         if: runner.os == 'Windows'
         run: ctest --test-dir build -C Release --output-on-failure
+
+  cmake-modes:
+    name: cmake modes (glsl=${{ matrix.glsl }}, shared=${{ matrix.shared }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        glsl: [ON, OFF]
+        shared: [ON, OFF]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools libglfw3-dev libgl1-mesa-dev \
+            xvfb mandoc pkg-config
+      - name: Configure
+        run: >-
+          cmake -S . -B build-modes -DCMAKE_BUILD_TYPE=Release
+          -DVEDUTA_ENABLE_GLSL=${{ matrix.glsl }}
+          -DVEDUTA_BUILD_SHARED=${{ matrix.shared }}
+          -DVEDUTA_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build-modes --parallel
+      - name: Test and relocated install smoke
+        run: >-
+          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1
+          ctest --test-dir build-modes --output-on-failure
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools mandoc pkg-config
+      - name: Lint manpage
+        run: mandoc -T lint -W error man/veduta.3
+      - name: Check documentation coverage and shared constants
+        run: |
+          python3 tests/check_docs.py
+          python3 tests/check_glsl_constants.py
+          python3 tests/validate_glsl.py
+          python3 tests/check_version.py
 
   sanitizers:
     strategy:
@@ -75,20 +134,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y glslang-tools libglfw3-dev libgl1-mesa-dev \
-            xvfb mandoc
+            xvfb mandoc pkg-config
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install glfw glslang
+        run: brew install glfw glslang pkgconf
       - name: Configure (Linux)
         if: runner.os == 'Linux'
         run: >-
           cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug
-          -DVEDUTA_ENABLE_SANITIZERS=ON
+          -DVEDUTA_ENABLE_SANITIZERS=ON -DVEDUTA_WARNINGS_AS_ERRORS=ON
       - name: Configure (macOS)
         if: runner.os == 'macOS'
         run: >-
           cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug
-          -DVEDUTA_ENABLE_SANITIZERS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          -DVEDUTA_ENABLE_SANITIZERS=ON -DVEDUTA_WARNINGS_AS_ERRORS=ON
+          -DCMAKE_PREFIX_PATH="$(brew --prefix)"
       - name: Build
         run: cmake --build build-san --parallel
       - name: Test (Linux)
@@ -126,13 +186,25 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: .github/scripts/install_windows_deps.ps1
-      - name: Test
+      - name: Test (default)
         run: zig build test --summary all
-      - name: Build
-        run: zig build --summary all
+      - name: Test (CPU-only)
+        run: zig build test -Dglsl=false --summary all
+      - name: Build default static install
+        run: zig build --summary all --prefix zig-out-default
+      - name: Build CPU-only install
+        run: zig build -Dglsl=false --summary all --prefix zig-out-cpu
+      - name: Build shared install
+        run: zig build -Dshared=true --summary all --prefix zig-out-shared
       - name: Verify installed files (Unix)
         if: runner.os != 'Windows'
-        run: python3 tests/check_zig_install.py
+        run: |
+          python3 tests/check_zig_install.py --prefix zig-out-default --shared static
+          python3 tests/check_zig_install.py --prefix zig-out-cpu --shared static
+          python3 tests/check_zig_install.py --prefix zig-out-shared --shared shared
       - name: Verify installed files (Windows)
         if: runner.os == 'Windows'
-        run: python tests/check_zig_install.py
+        run: |
+          python tests/check_zig_install.py --prefix zig-out-default --shared static
+          python tests/check_zig_install.py --prefix zig-out-cpu --shared static
+          python tests/check_zig_install.py --prefix zig-out-shared --shared shared

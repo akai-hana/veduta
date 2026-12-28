@@ -9,4 +9,4 @@ Description: Nonlinear camera projections for real-time graphics
 Version: @PROJECT_VERSION@
 Libs: -L${libdir} -lveduta
 Libs.private: @VEDUTA_PC_PRIVATE_LIBS@
-Cflags: -I${includedir}
+Cflags: -I${includedir} @VEDUTA_PC_DEFINES@

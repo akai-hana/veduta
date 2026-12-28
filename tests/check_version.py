@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Verify the release version agrees across the header, CMake, Zig, and tests."""
+"""Verify the release version agrees across the header, CMake, Zig, docs, and tests."""
 
 import pathlib
 import re
@@ -49,6 +49,11 @@ def main() -> int:
         found = match.group(1) if match else None
         if found != version:
             errors.append(f"{name}={found!r} (expected {version})")
+
+    manpage = read("man/veduta.3")
+    marker = f"Veduta {version} is the current release."
+    if marker not in manpage:
+        errors.append(f"man/veduta.3 missing {marker!r}")
 
     if errors:
         print("version mismatch: " + ", ".join(errors), file=sys.stderr)

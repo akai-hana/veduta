@@ -67,21 +67,36 @@ static int projector_all_finite(const vd_projector *p)
 
 static void test_info(void)
 {
+    const struct {
+        const char *name;
+        float max_hfov;
+        float curvature;
+        unsigned flags;
+    } expected[] = {
+        { "rectilinear", VD_PROJ_MAX_HFOV_RECTILINEAR, 0.0f, 0u },
+        { "panini", VD_PROJ_MAX_HFOV_PANINI, 1.0f, VD_INFO_ANTIPODE },
+        { "stereographic", VD_PROJ_MAX_HFOV_STEREOGRAPHIC, 1.5f,
+          VD_INFO_ANTIPODE },
+        { "mercator", VD_PROJ_MAX_HFOV_MERCATOR, 2.0f,
+          VD_INFO_POLES | VD_INFO_SEAM },
+        { "equirectangular", VD_PROJ_MAX_HFOV_EQUIRECTANGULAR, 2.0f,
+          VD_INFO_POLES | VD_INFO_SEAM },
+    };
+    CHECK(VD_RECTILINEAR == VD_PROJ_RECTILINEAR);
+    CHECK(VD_PANINI == VD_PROJ_PANINI);
+    CHECK(VD_STEREOGRAPHIC == VD_PROJ_STEREOGRAPHIC);
+    CHECK(VD_MERCATOR == VD_PROJ_MERCATOR);
+    CHECK(VD_EQUIRECTANGULAR == VD_PROJ_EQUIRECTANGULAR);
+    CHECK(VD_PROJECTION_COUNT == VD_PROJ_COUNT);
     for (int i = 0; i < VD_PROJECTION_COUNT; i++) {
         const vd_projection_info *info = vd_projection_info_get((vd_projection)i);
         CHECK(info != NULL);
         CHECK(info == vd_projection_info_get((vd_projection)i));
-        CHECK(info->name != NULL && strlen(info->name) > 0);
-        CHECK(info->max_hfov_deg > 0.0f && info->max_hfov_deg <= 360.0f);
-        CHECK(info->curvature >= 0.0f);
+        CHECK(info->name != NULL && strcmp(info->name, expected[i].name) == 0);
+        CHECK(info->max_hfov_deg == expected[i].max_hfov);
+        CHECK(info->curvature == expected[i].curvature);
+        CHECK(info->flags == expected[i].flags);
     }
-    CHECK(vd_projection_info_get(VD_PANINI)->flags & VD_INFO_ANTIPODE);
-    CHECK(vd_projection_info_get(VD_STEREOGRAPHIC)->flags & VD_INFO_ANTIPODE);
-    CHECK(vd_projection_info_get(VD_MERCATOR)->flags &
-          (VD_INFO_SEAM | VD_INFO_POLES));
-    CHECK(vd_projection_info_get(VD_EQUIRECTANGULAR)->flags &
-          (VD_INFO_SEAM | VD_INFO_POLES));
-    CHECK(vd_projection_info_get(VD_RECTILINEAR)->flags == 0u);
     CHECK(vd_projection_info_get((vd_projection)99) ==
           vd_projection_info_get(VD_RECTILINEAR));
     CHECK(vd_projection_info_get((vd_projection)-1) ==
@@ -187,6 +202,54 @@ static void test_projection_fov(void)
     CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIRECTANGULAR, 200.0f, 1.0f),
                vd_projection_info_get(VD_EQUIRECTANGULAR)->max_hfov_deg, 1e-4);
     CHECK_NEAR(vd_projection_vfov_to_hfov(VD_STEREOGRAPHIC, 270.0f, 1.0f), 270.0, 1e-3);
+
+    /* Exact earlier saturation points depend on aspect ratio. */
+    const double wide = 16.0 / 9.0;
+    const double merc_threshold = 4.0 * atan(tanh(M_PI / (2.0 * wide))) *
+                                  deg_per_rad;
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_MERCATOR,
+               (float)(merc_threshold - 4.0), (float)wide) < 360.0, 1, 1e-4);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_MERCATOR,
+               (float)(merc_threshold + 0.5), (float)wide), 360.0, 1e-4);
+
+    const double panini_threshold = 2.0 * atan(
+        2.0 * tan(89.5 * M_PI / 180.0) / wide) * deg_per_rad;
+    CHECK(vd_projection_vfov_to_hfov(VD_PANINI,
+          (float)(panini_threshold - 2.0), (float)wide) < 358.0f);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_PANINI,
+               (float)(panini_threshold + 0.5), (float)wide), 358.0, 1e-3);
+
+    const double rect_threshold = 2.0 * atan(
+        tan(89.0 * M_PI / 180.0) / wide) * deg_per_rad;
+    CHECK(vd_projection_vfov_to_hfov(VD_RECTILINEAR,
+          (float)(rect_threshold - 1.0), (float)wide) < 178.0f);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_RECTILINEAR,
+               (float)(rect_threshold + 0.5), (float)wide), 178.0, 1e-3);
+
+    const double stereo_threshold = 4.0 * atan(
+        tan(89.5 * M_PI / 180.0) / wide) * deg_per_rad;
+    CHECK(vd_projection_vfov_to_hfov(VD_STEREOGRAPHIC,
+          (float)(stereo_threshold - 2.0), (float)wide) < 358.0f);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_STEREOGRAPHIC,
+               (float)(stereo_threshold + 0.5), (float)wide), 358.0, 1e-3);
+
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIRECTANGULAR, 90.0f, 4.0f),
+               360.0, 1e-3);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIRECTANGULAR, 90.0f, 2.0f),
+               180.0, 1e-3);
+
+    /* Horizontal FOV saturates at each projection's maximum. */
+    const float aspects_for_sat[] = { 0.5f, 1.0f, 16.0f / 9.0f, 3.0f };
+    for (int p = 0; p < VD_PROJECTION_COUNT; p++) {
+        const vd_projection_info *info = vd_projection_info_get((vd_projection)p);
+        for (size_t i = 0; i < sizeof(aspects_for_sat) /
+             sizeof(aspects_for_sat[0]); i++) {
+            CHECK(vd_projection_hfov_to_vfov((vd_projection)p,
+                  info->max_hfov_deg + 20.0f, aspects_for_sat[i]) ==
+                  vd_projection_hfov_to_vfov((vd_projection)p,
+                  info->max_hfov_deg, aspects_for_sat[i]));
+        }
+    }
 
     /* Sanitization, clamping, finite/positive guarantees, and fallback. */
     const float bad_aspects[] = { 0.0f, -1.0f, NAN, -INFINITY, INFINITY };
@@ -306,15 +369,102 @@ static void test_sanitization(void)
     lens.blend = NAN;
     vd_projector manual_nan = vd_projector_init(&lens, NAN);
     CHECK(manual_nan.hfov_deg == 90.0f);
-    CHECK(manual_nan.blend == 0.0f);
+    CHECK(manual_nan.blend == 1.0f);
     CHECK(manual_nan.aspect == VD_MIN_ASPECT);
-    CHECK(manual_nan.projection_a == VD_MERCATOR);
-    CHECK(manual_nan.projection_b == VD_PANINI);
+    CHECK(manual_nan.projection_a == VD_PANINI);
+    CHECK(manual_nan.projection_b == VD_MERCATOR);
     CHECK(projector_all_finite(&manual_nan));
+    CHECK(vd_projector_validate(&manual_nan) == VD_OK);
+}
+
+static void expect_malformed_projector(vd_projector p);
+static void check_zero_uniforms(const vd_projection_uniforms *u,
+                                const char *file, int line);
+
+static void test_authoritative_state(void)
+{
+    vd_projector base = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.5f, 140.0f, 1.6f);
+    CHECK(vd_projector_validate(&base) == VD_OK);
+
+    /* Reversed construction is canonicalized without changing the mapping. */
+    vd_projector reversed = vd_projector_create(
+        VD_MERCATOR, VD_PANINI, 0.5f, 140.0f, 1.6f);
+    vd_projector expected = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.5f, 140.0f, 1.6f);
+    CHECK(vd_projector_validate(&reversed) == VD_OK);
+    CHECK(reversed.projection_a == expected.projection_a);
+    CHECK(reversed.projection_b == expected.projection_b);
+    CHECK(reversed.blend == expected.blend);
+    CHECK(reversed.hfov_deg == expected.hfov_deg);
+    CHECK(reversed.aspect == expected.aspect);
+    for (int i = 0; i < 4; i++) CHECK(reversed.scale[i] == expected.scale[i]);
+
+    vd_projector asym = vd_projector_create(
+        VD_MERCATOR, VD_PANINI, 0.25f, 140.0f, 1.6f);
+    CHECK(asym.projection_a == VD_PANINI);
+    CHECK(asym.projection_b == VD_MERCATOR);
+    CHECK_NEAR(asym.blend, 0.75, 1e-7);
+    CHECK(vd_projector_validate(&asym) == VD_OK);
+
+    /* Every constructor result validates and exposes the exact snapshot. */
+    vd_projection_uniforms u;
+    CHECK(vd_projector_uniforms(&base, &u) == 1);
+    CHECK(u.aspect == base.aspect);
+    CHECK(u.scale[0] == base.scale[0] && u.scale[1] == base.scale[1]);
+    CHECK(u.scale[2] == base.scale[2] && u.scale[3] == base.scale[3]);
+    CHECK(u.projection_a == (int)base.projection_a);
+    CHECK(u.projection_b == (int)base.projection_b);
+    CHECK(u.blend == base.blend);
+    CHECK(u.hfov_deg == base.hfov_deg);
+
+    /* Reconfiguration is the only supported mutator and sanitizes atomically. */
+    vd_projector target = base;
+    vd_lens_config lens = {
+        VD_LENS_MANUAL, 110.0f, VD_EQUIRECTANGULAR, VD_RECTILINEAR, 0.25f
+    };
+    CHECK(vd_projector_reconfigure(&target, &lens, 2.0f) == VD_OK);
+    CHECK(vd_projector_validate(&target) == VD_OK);
+    CHECK(target.projection_a == VD_RECTILINEAR);
+    CHECK(target.projection_b == VD_EQUIRECTANGULAR);
+    CHECK_NEAR(target.blend, 0.75, 1e-7);
+    CHECK_NEAR(target.hfov_deg, 110.0, 1e-6);
+    CHECK_NEAR(target.aspect, 2.0, 1e-6);
+
+    vd_lens_config bad_lens = {
+        VD_LENS_AUTO, NAN, (vd_projection)99, (vd_projection)-4, NAN
+    };
+    CHECK(vd_projector_reconfigure(&target, &bad_lens, NAN) == VD_OK);
+    CHECK(vd_projector_validate(&target) == VD_OK);
+    CHECK(target.hfov_deg == 90.0f);
+    CHECK(target.aspect == VD_MIN_ASPECT);
+
+    vd_projector saved = target;
+    CHECK(vd_projector_reconfigure(NULL, &lens, 1.0f) == VD_INVALID);
+    vd_projector *null_projector = NULL;
+    CHECK(vd_projector_reconfigure(null_projector, &lens, 1.0f) == VD_INVALID);
+    CHECK(memcmp(&saved, &target, sizeof(target)) == 0);
+
+    /* Inconsistent derived scales are rejected consistently everywhere. */
+    vd_projector drift = base;
+    drift.scale[3] = drift.scale[3] * 1.01f + 0.001f;
+    expect_malformed_projector(drift);
+}
+
+static void check_zero_uniforms(const vd_projection_uniforms *u,
+                                const char *file, int line)
+{
+    check(u->aspect == 0.0f &&
+          u->scale[0] == 0.0f && u->scale[1] == 0.0f &&
+          u->scale[2] == 0.0f && u->scale[3] == 0.0f &&
+          u->projection_a == 0 && u->projection_b == 0 &&
+          u->blend == 0.0f && u->hfov_deg == 0.0f,
+          "uniform snapshot is zeroed", file, line);
 }
 
 static void expect_malformed_projector(vd_projector p)
 {
+    CHECK(vd_projector_validate(&p) == VD_INVALID);
     float ray[3] = { 1.0f, 2.0f, 3.0f };
     CHECK(vd_screen_to_ray(&p, 0.0f, 0.0f, ray) == VD_INVALID);
     CHECK_ZERO3(ray);
@@ -327,7 +477,14 @@ static void expect_malformed_projector(vd_projector p)
     CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, clip) == VD_INVALID);
     CHECK_ZERO4(clip);
 
+    vd_projection_uniforms u = {
+        1.0f, { 1.0f, 2.0f, 3.0f, 4.0f }, 1, 2, 0.5f, 100.0f
+    };
+    CHECK(vd_projector_uniforms(&p, &u) == 0);
+    check_zero_uniforms(&u, __FILE__, __LINE__);
+
     CHECK(vd_projector_curvature(&p) == 0.0f);
+    CHECK(vd_projector_direct_support(&p) == VD_DIRECT_NONE);
     CHECK(vd_projector_direct_supported(&p) == 0);
     CHECK(vd_projector_direct_mapping_supported(&p) == 0);
 }
@@ -358,7 +515,24 @@ static void test_malformed_projector(void)
         p = base; p.scale[i] = 5e-7f; expect_malformed_projector(p);
         p = base; p.scale[i] = NAN; expect_malformed_projector(p);
         p = base; p.scale[i] = INFINITY; expect_malformed_projector(p);
+        p = base; p.scale[i] = p.scale[i] + 0.25f;
+        expect_malformed_projector(p);
     }
+    /* Descending canonical pairs are rejected even if scales are intact. */
+    p = base;
+    {
+        vd_projection swap = p.projection_a;
+        p.projection_a = p.projection_b;
+        p.projection_b = swap;
+    }
+    expect_malformed_projector(p);
+
+    CHECK(vd_projector_validate(NULL) == VD_INVALID);
+    CHECK(vd_projector_validate(&base) == VD_OK);
+    vd_projection_uniforms u;
+    CHECK(vd_projector_uniforms(NULL, &u) == 0);
+    check_zero_uniforms(&u, __FILE__, __LINE__);
+    CHECK(vd_projector_uniforms(&base, NULL) == 0);
 
     /* Malformed rectilinear projectors must not pass the direct check. */
     vd_projector rect = vd_projector_create(
@@ -439,6 +613,184 @@ static void test_roundtrips(void)
     vd_projector endpoint = vd_projector_create(
         VD_EQUIRECTANGULAR, VD_RECTILINEAR, 1.0f, 90.0f, 0.001f);
     check_roundtrip(endpoint, 0.0f, 0.5f, 2e-3f);
+}
+
+static void test_blend_contract(void)
+{
+    const float aspect = 16.0f / 9.0f;
+    const struct {
+        vd_projection a;
+        vd_projection b;
+        float blend;
+        float hfov;
+        float aspect;
+    } cases[] = {
+        { VD_RECTILINEAR, VD_PANINI, 0.25f, 100.0f, aspect },
+        { VD_RECTILINEAR, VD_PANINI, 0.5f, 140.0f, aspect },
+        { VD_PANINI, VD_MERCATOR, 0.5f, 140.0f, aspect },
+        { VD_PANINI, VD_MERCATOR, 0.75f, 200.0f, 1.0f },
+        { VD_RECTILINEAR, VD_EQUIRECTANGULAR, 0.5f, 90.0f, 1.5f },
+        { VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.6f, 90.0f, 1.0f },
+        { VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 80.0f, 1.0f },
+        { VD_STEREOGRAPHIC, VD_MERCATOR, 0.4f, 100.0f, aspect },
+        { VD_RECTILINEAR, VD_MERCATOR, 0.6f, 100.0f, aspect },
+    };
+    const float points[][2] = {
+        { 0.0f, 0.0f }, { 0.25f, -0.35f }, { -0.6f, 0.4f },
+        { 0.8f, 0.2f }, { -0.15f, -0.75f },
+    };
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        vd_projector ab = vd_projector_create(cases[c].a, cases[c].b,
+            cases[c].blend, cases[c].hfov, cases[c].aspect);
+        vd_projector ba = vd_projector_create(cases[c].b, cases[c].a,
+            1.0f - cases[c].blend, cases[c].hfov, cases[c].aspect);
+        CHECK(vd_projector_validate(&ab) == VD_OK);
+        CHECK(vd_projector_validate(&ba) == VD_OK);
+        CHECK(ab.projection_a == ba.projection_a);
+        CHECK(ab.projection_b == ba.projection_b);
+        CHECK_NEAR(ab.blend, ba.blend, 1e-7);
+        CHECK(ab.hfov_deg == ba.hfov_deg);
+        CHECK(ab.aspect == ba.aspect);
+        for (int s = 0; s < 4; s++) CHECK_NEAR(ab.scale[s], ba.scale[s], 1e-6);
+        CHECK(vd_projector_curvature(&ab) == vd_projector_curvature(&ba));
+
+        for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+            float ray_ab[3], ray_ba[3];
+            CHECK(vd_screen_to_ray(&ab, points[i][0], points[i][1], ray_ab) ==
+                  vd_screen_to_ray(&ba, points[i][0], points[i][1], ray_ba));
+            for (int k = 0; k < 3; k++) {
+                CHECK_NEAR(ray_ab[k], ray_ba[k], 1e-6);
+            }
+            float x_ab = 0.0f, y_ab = 0.0f, x_ba = 0.0f, y_ba = 0.0f;
+            vd_status s_ab = vd_project_direction(&ab, ray_ab[0], ray_ab[1],
+                ray_ab[2], &x_ab, &y_ab);
+            vd_status s_ba = vd_project_direction(&ba, ray_ab[0], ray_ab[1],
+                ray_ab[2], &x_ba, &y_ba);
+            CHECK(s_ab == s_ba);
+            CHECK_NEAR(x_ab, x_ba, 2e-3);
+            CHECK_NEAR(y_ab, y_ba, 2e-3);
+        }
+    }
+
+    /* Endpoint blends are identical to the active pure projection. */
+    vd_projector endpoint_a = vd_projector_create(
+        VD_PANINI, VD_EQUIRECTANGULAR, 0.0f, 140.0f, 1.2f);
+    vd_projector endpoint_b = vd_projector_create(
+        VD_EQUIRECTANGULAR, VD_PANINI, 1.0f, 140.0f, 1.2f);
+    CHECK(endpoint_a.projection_a == endpoint_b.projection_a);
+    CHECK(endpoint_a.projection_b == endpoint_b.projection_b);
+    CHECK(endpoint_a.blend == endpoint_b.blend);
+    /* blend=1 with swapped order maps to pure Panini (canonical blend 0). */
+    CHECK(endpoint_a.projection_a == VD_PANINI);
+    CHECK(endpoint_a.blend == 0.0f);
+    for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+        float ra[3], rb[3];
+        CHECK(vd_screen_to_ray(&endpoint_a, points[i][0], points[i][1], ra) ==
+              vd_screen_to_ray(&endpoint_b, points[i][0], points[i][1], rb));
+        for (int k = 0; k < 3; k++) CHECK_NEAR(ra[k], rb[k], 1e-6);
+    }
+
+    /* Forward coordinate is monotonic in blend weight along the horizon. */
+    vd_projector mono[9];
+    for (int i = 0; i <= 8; i++) {
+        mono[i] = vd_projector_create(VD_RECTILINEAR, VD_PANINI,
+            (float)i / 8.0f, 100.0f, aspect);
+    }
+    const double theta = 30.0 * M_PI / 180.0;
+    const float dir[3] = { (float)sin(theta), 0.0f, (float)-cos(theta) };
+    float previous = -1.0e30f;
+    for (int i = 0; i <= 8; i++) {
+        float x = 0.0f, y = 0.0f;
+        CHECK(vd_project_direction(&mono[i], dir[0], dir[1], dir[2],
+              &x, &y) == VD_OK);
+        CHECK(x >= previous - 1e-4f);
+        CHECK_NEAR(y, 0.0, 1e-4);
+        previous = x;
+    }
+
+    /* Round-trip grid across mixed, wide, and opposite projection pairs. */
+    const struct {
+        vd_projection a;
+        vd_projection b;
+        float blend;
+        float hfov;
+        float aspect;
+    } grids[] = {
+        { VD_RECTILINEAR, VD_EQUIRECTANGULAR, 0.5f, 90.0f, 1.5f },
+        { VD_PANINI, VD_EQUIRECTANGULAR, 0.5f, 120.0f, 1.2f },
+        { VD_STEREOGRAPHIC, VD_MERCATOR, 0.5f, 100.0f, aspect },
+        { VD_RECTILINEAR, VD_MERCATOR, 0.5f, 200.0f, aspect },
+        { VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 80.0f, 1.0f },
+        { VD_PANINI, VD_EQUIRECTANGULAR, 0.5f, 300.0f, 1.0f },
+    };
+    for (size_t g = 0; g < sizeof(grids) / sizeof(grids[0]); g++) {
+        vd_projector p = vd_projector_create(grids[g].a, grids[g].b,
+            grids[g].blend, grids[g].hfov, grids[g].aspect);
+        int ok_count = 0;
+        for (int iy = -3; iy <= 3; iy++) {
+            for (int ix = -3; ix <= 3; ix++) {
+                float nx = (float)ix * 0.25f;
+                float ny = (float)iy * 0.25f;
+                float ray[3];
+                vd_status rs = vd_screen_to_ray(&p, nx, ny, ray);
+                if (rs != VD_OK) {
+                    CHECK_ZERO3(ray);
+                    continue;
+                }
+                float ox = 9.0f, oy = 9.0f;
+                vd_status fs = vd_project_direction(&p, ray[0], ray[1], ray[2],
+                    &ox, &oy);
+                if (fs != VD_OK) {
+                    CHECK_ZERO2(ox, oy);
+                    continue;
+                }
+                CHECK(isfinite(ox) && isfinite(oy));
+                CHECK_NEAR(ox, nx, 4e-3);
+                CHECK_NEAR(oy, ny, 4e-3);
+                ok_count++;
+            }
+        }
+        CHECK(ok_count > 0);
+    }
+
+    /* Seams, poles, singularities, and convergence failures stay clean. */
+    vd_projector eq = vd_projector_create(
+        VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 120.0f, 1.5f);
+    const float seam_pole_dirs[][3] = {
+        { 0.0f, 1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f },
+        { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f },
+        { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f },
+        { 1.0f, 0.0001f, 1.0f }, { -1.0f, -0.0001f, 1.0f },
+    };
+    for (size_t i = 0; i < sizeof(seam_pole_dirs) / sizeof(seam_pole_dirs[0]); i++) {
+        float x = 7.0f, y = 7.0f;
+        vd_status s = vd_project_direction(&eq,
+            seam_pole_dirs[i][0], seam_pole_dirs[i][1], seam_pole_dirs[i][2],
+            &x, &y);
+        if (s == VD_OK) {
+            CHECK(isfinite(x) && isfinite(y));
+        } else {
+            CHECK(s == VD_INVALID || s == VD_BEHIND);
+            CHECK_ZERO2(x, y);
+        }
+    }
+    float ray[3] = { 1.0f, 2.0f, 3.0f };
+    CHECK(vd_screen_to_ray(&eq, 0.0f, 4.0f, ray) == VD_INVALID);
+    CHECK_ZERO3(ray);
+
+    vd_projector convergence = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    float cx = 5.0f, cy = 5.0f;
+    CHECK(vd_project_direction(&convergence, 0.0f, 0.0f, 1.0f, &cx, &cy) ==
+          VD_INVALID);
+    CHECK_ZERO2(cx, cy);
+
+    vd_projector tiny_domain = vd_projector_create(
+        VD_RECTILINEAR, VD_EQUIRECTANGULAR, 0.5f, 360.0f, 1.0f);
+    ray[0] = ray[1] = ray[2] = 4.0f;
+    CHECK(vd_screen_to_ray(&tiny_domain, 0.0f, 1.5f, ray) == VD_INVALID);
+    CHECK_ZERO3(ray);
 }
 
 static void test_domains_and_overflow(void)
@@ -582,9 +934,10 @@ static void test_auto_curve(void)
 
     lens.mode = VD_LENS_MANUAL;
     vd_projector manual = vd_projector_init(&lens, aspect);
-    CHECK(manual.projection_a == VD_MERCATOR);
-    CHECK(manual.projection_b == VD_PANINI);
-    CHECK_NEAR(manual.blend, 1.0, 1e-6);
+    CHECK(manual.projection_a == VD_PANINI);
+    CHECK(manual.projection_b == VD_MERCATOR);
+    CHECK_NEAR(manual.blend, 0.0, 1e-6);
+    CHECK(vd_projector_validate(&manual) == VD_OK);
 
     /* A NULL lens resolves the auto curve at 90 degrees. */
     vd_projector fallback = vd_projector_init(NULL, aspect);
@@ -759,6 +1112,14 @@ static void test_direct_support(void)
 
     CHECK(vd_projector_direct_supported(NULL) == 0);
     CHECK(vd_projector_direct_mapping_supported(NULL) == 0);
+
+    CHECK(vd_projector_direct_support(&rect) == VD_DIRECT_FULL);
+    CHECK(vd_projector_direct_support(&auto_70) == VD_DIRECT_FULL);
+    CHECK(vd_projector_direct_support(&auto_100) == VD_DIRECT_CONSTRAINED);
+    CHECK(vd_projector_direct_support(&auto_160) == VD_DIRECT_CONSTRAINED);
+    CHECK(vd_projector_direct_support(&auto_200) == VD_DIRECT_NONE);
+    CHECK(vd_projector_direct_support(&wide) == VD_DIRECT_NONE);
+    CHECK(vd_projector_direct_support(NULL) == VD_DIRECT_NONE);
 }
 
 static void test_clip(void)
@@ -893,22 +1254,29 @@ static void test_glsl(void)
 {
     const char *ray = vd_glsl_ray();
     const char *direct = vd_glsl_direct();
-    CHECK(ray != NULL && direct != NULL);
+    CHECK((ray == NULL) == (direct == NULL));
+    if (ray == NULL || direct == NULL) {
+        /* CPU-only build intentionally omits embedded snippets. */
+        CHECK(ray == NULL && direct == NULL);
+        return;
+    }
     CHECK(vd_glsl_ray() == ray);
     CHECK(vd_glsl_direct() == direct);
     CHECK(strlen(ray) > 100);
     CHECK(strlen(direct) > 100);
-    /* Stay below the ISO C99 guaranteed string-literal limit (4095). */
-    CHECK(strlen(ray) < 4095);
-    CHECK(strlen(direct) < 4095);
+    CHECK(strstr(ray, "vdProjectorUniforms") != NULL);
+    CHECK(strstr(ray, "vd_uniforms_ok") != NULL);
+    CHECK(strstr(ray, "vd_screen_to_ray_checked") != NULL);
     CHECK(strstr(ray, "vd_screen_to_ray") != NULL);
     CHECK(strstr(ray, "vd_inverse_unorm") != NULL);
     CHECK(strstr(ray, "vec3(0.0)") != NULL);
+    CHECK(strstr(direct, "vd_forward_ndc_checked") != NULL);
     CHECK(strstr(direct, "vd_forward_ndc") != NULL);
+    CHECK(strstr(direct, "vd_direct_clip_checked") != NULL);
     CHECK(strstr(direct, "vd_direct_clip") != NULL);
     CHECK(strstr(direct, "vec4(0.0)") != NULL);
-    CHECK(strstr(ray, "uniform") == NULL);
-    CHECK(strstr(direct, "uniform") == NULL);
+    CHECK(strstr(ray, "uniform ") == NULL);
+    CHECK(strstr(direct, "uniform ") == NULL);
 }
 
 static int write_glsl_files(const char *dir)
@@ -916,6 +1284,7 @@ static int write_glsl_files(const char *dir)
     char path[1024];
     const char *ray = vd_glsl_ray();
     const char *direct = vd_glsl_direct();
+    if (ray == NULL || direct == NULL) return 1;
 
     int n = snprintf(path, sizeof(path), "%s/veduta_ray.frag", dir);
     if (n < 0 || (size_t)n >= sizeof(path)) return 1;
@@ -928,9 +1297,12 @@ static int write_glsl_files(const char *dir)
         "uniform vec4 uScales;\n"
         "uniform ivec2 uProj;\n"
         "uniform float uBlend;\n"
+        "uniform float uHfov;\n"
         "out vec4 fragColor;\n"
         "void main() {\n"
-        "    vec3 ray = vd_screen_to_ray(uNdc, uAspect, uScales, uProj, uBlend);\n"
+        "    vdProjectorUniforms u = vdProjectorUniforms(\n"
+        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
+        "    vec3 ray = vd_screen_to_ray(uNdc, u);\n"
         "    fragColor = vec4(ray, 1.0);\n"
         "}\n");
     if (fclose(f) != 0) return 1;
@@ -946,13 +1318,15 @@ static int write_glsl_files(const char *dir)
         "uniform vec4 uScales;\n"
         "uniform ivec2 uProj;\n"
         "uniform float uBlend;\n"
+        "uniform float uHfov;\n"
         "uniform float uNear;\n"
         "uniform float uFar;\n"
         "void main() {\n"
+        "    vdProjectorUniforms u = vdProjectorUniforms(\n"
+        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
         "    vec3 dir = vec3(0.0, 0.0, -1.0);\n"
-        "    vec2 ndc = vd_forward_ndc(dir, uAspect, uScales, uProj, uBlend);\n"
-        "    gl_Position = vd_direct_clip(vec3(ndc, -1.0), uAspect, uScales,\n"
-        "                                 uProj, uBlend, uNear, uFar);\n"
+        "    vec2 ndc = vd_forward_ndc(dir, u);\n"
+        "    gl_Position = vd_direct_clip(vec3(ndc, -1.0), u, uNear, uFar);\n"
         "}\n");
     if (fclose(f) != 0) return 1;
     return 0;
@@ -977,8 +1351,10 @@ int main(int argc, char **argv)
     test_projection_fov();
     test_scales();
     test_sanitization();
+    test_authoritative_state();
     test_malformed_projector();
     test_roundtrips();
+    test_blend_contract();
     test_domains_and_overflow();
     test_auto_curve();
     test_forward_statuses();

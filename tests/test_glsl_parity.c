@@ -192,21 +192,22 @@ static GLuint make_program(void)
         "uniform vec4 uScales;\n"
         "uniform ivec2 uProj;\n"
         "uniform float uBlend;\n"
+        "uniform float uHfov;\n"
         "uniform float uNear;\n"
         "uniform float uFar;\n"
         "out vec4 fragColor;\n"
         "void main() {\n"
+        "    vdProjectorUniforms u = vdProjectorUniforms(\n"
+        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
         "    if (uMode == 0) {\n"
-        "        vec3 ray = vd_screen_to_ray(\n"
-        "            uNdc, uAspect, uScales, uProj, uBlend);\n"
+        "        vec3 ray = vd_screen_to_ray(uNdc, u);\n"
         "        fragColor = vec4(ray, 0.0);\n"
         "    } else if (uMode == 1) {\n"
-        "        vec2 ndc = vd_forward_ndc(\n"
-        "            uDir, uAspect, uScales, uProj, uBlend);\n"
+        "        vec2 ndc = vd_forward_ndc(uDir, u);\n"
         "        fragColor = vec4(ndc, 0.0, 0.0);\n"
         "    } else {\n"
         "        fragColor = vd_direct_clip(\n"
-        "            uViewPos, uAspect, uScales, uProj, uBlend, uNear, uFar);\n"
+        "            uViewPos, u, uNear, uFar);\n"
         "    }\n"
         "}\n";
 
@@ -270,6 +271,7 @@ typedef struct Renderer {
     GLint scales;
     GLint proj;
     GLint blend;
+    GLint hfov;
     GLint near_plane;
     GLint far_plane;
 } Renderer;
@@ -288,11 +290,12 @@ static int renderer_init(Renderer *r)
     r->scales = glGetUniformLocation(r->program, "uScales");
     r->proj = glGetUniformLocation(r->program, "uProj");
     r->blend = glGetUniformLocation(r->program, "uBlend");
+    r->hfov = glGetUniformLocation(r->program, "uHfov");
     r->near_plane = glGetUniformLocation(r->program, "uNear");
     r->far_plane = glGetUniformLocation(r->program, "uFar");
     if (r->mode < 0 || r->ndc < 0 || r->dir < 0 || r->view_pos < 0 ||
         r->aspect < 0 || r->scales < 0 || r->proj < 0 || r->blend < 0 ||
-        r->near_plane < 0 || r->far_plane < 0) {
+        r->hfov < 0 || r->near_plane < 0 || r->far_plane < 0) {
         fprintf(stderr, "missing GLSL uniform location\n");
         return 0;
     }
@@ -325,14 +328,43 @@ static int renderer_init(Renderer *r)
     return 1;
 }
 
-static void renderer_upload_lens(const Renderer *r, const vd_projector *p)
+static void renderer_upload_uniforms(
+    const Renderer *r,
+    const vd_projection_uniforms *u)
 {
     glUseProgram(r->program);
-    glUniform1f(r->aspect, p->aspect);
-    glUniform4f(r->scales, p->scale[0], p->scale[1],
-                p->scale[2], p->scale[3]);
-    glUniform2i(r->proj, (GLint)p->projection_a, (GLint)p->projection_b);
-    glUniform1f(r->blend, p->blend);
+    glUniform1f(r->aspect, u->aspect);
+    glUniform4f(r->scales, u->scale[0], u->scale[1],
+                u->scale[2], u->scale[3]);
+    glUniform2i(r->proj, (GLint)u->projection_a, (GLint)u->projection_b);
+    glUniform1f(r->blend, u->blend);
+    glUniform1f(r->hfov, u->hfov_deg);
+}
+
+static void renderer_upload_lens(const Renderer *r, const vd_projector *p)
+{
+    vd_projection_uniforms u;
+    if (!vd_projector_uniforms(p, &u)) {
+        fprintf(stderr, "failed to build uniforms for valid projector\n");
+        failures++;
+        return;
+    }
+    renderer_upload_uniforms(r, &u);
+}
+
+static void renderer_upload_raw(const Renderer *r, const vd_projector *p)
+{
+    vd_projection_uniforms u;
+    u.aspect = p->aspect;
+    u.scale[0] = p->scale[0];
+    u.scale[1] = p->scale[1];
+    u.scale[2] = p->scale[2];
+    u.scale[3] = p->scale[3];
+    u.projection_a = (int)p->projection_a;
+    u.projection_b = (int)p->projection_b;
+    u.blend = p->blend;
+    u.hfov_deg = p->hfov_deg;
+    renderer_upload_uniforms(r, &u);
 }
 
 static void renderer_read(float out[4])
@@ -402,8 +434,15 @@ static void run_cases(const Renderer *r, const vd_projector *p,
         { -0.88f, 0.77f },
         { 1.0f, 1.0f },
         { -1.0f, -1.0f },
+        { 0.0f, 1.0f },
+        { 0.0f, -1.0f },
+        { 1.0f, 0.0f },
+        { -1.0f, 0.0f },
         { 0.0f, 1.5f },
+        { 0.0f, INFINITY },
+        { INFINITY, 0.0f },
         { 1e30f, 1e30f },
+        { 1e-30f, -1e-30f },
         { NAN, 0.0f },
     };
     for (size_t i = 0; i < sizeof(ndc_samples) / sizeof(ndc_samples[0]); i++) {
@@ -414,13 +453,21 @@ static void run_cases(const Renderer *r, const vd_projector *p,
     const float dir_samples[][3] = {
         { 0.0f, 0.0f, -1.0f },
         { 0.3f, 0.4f, -0.8f },
+        { 0.3f, 0.4f, 0.8f },
         { 0.7f, -0.5f, 0.2f },
         { 0.0f, 0.0f, 1.0f },
         { 1.0f, 0.0f, 0.0f },
+        { -1.0f, 0.0f, 0.0f },
         { 0.0f, 1.0f, 0.0f },
+        { 0.0f, -1.0f, 0.0f },
+        { 1.0f, 0.0f, 1.0f },
+        { -1.0f, 0.0f, 1.0f },
+        { 0.0f, 1e-30f, -1.0f },
         { 0.0f, 0.0f, 0.0f },
+        { 1e-30f, 1e-30f, 1e-30f },
         { 1e30f, 1e30f, 1e30f },
         { NAN, 0.0f, -1.0f },
+        { INFINITY, 0.0f, -1.0f },
     };
     for (size_t i = 0; i < sizeof(dir_samples) / sizeof(dir_samples[0]); i++) {
         snprintf(label, sizeof(label), "%s forward[%zu]", name, i);
@@ -433,7 +480,10 @@ static void run_cases(const Renderer *r, const vd_projector *p,
         { 0.0f, 0.0f, -0.01f },
         { 0.0f, 0.0f, 1.0f },
         { 0.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, -0.0001f },
+        { 1e-30f, 0.0f, -1e-30f },
         { NAN, 0.0f, -1.0f },
+        { 0.0f, INFINITY, -1.0f },
     };
     for (size_t i = 0; i < sizeof(pos_samples) / sizeof(pos_samples[0]); i++) {
         snprintf(label, sizeof(label), "%s clip[%zu]", name, i);
@@ -516,6 +566,26 @@ int main(void)
         { "rect_panini", VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, 1.6f },
         { "panini_mercator", VD_PANINI, VD_MERCATOR, 0.5f, 200.0f, 1.6f },
         { "stereo_equirect", VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.6f, 90.0f, 1.0f },
+        { "rect_min", VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 1.0f, 0.001f },
+        { "rect_max", VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 178.0f, 1000.0f },
+        { "panini_min", VD_PANINI, VD_PANINI, 0.0f, 1.0f, 0.001f },
+        { "panini_max", VD_PANINI, VD_PANINI, 0.0f, 358.0f, 1000.0f },
+        { "stereo_min", VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 1.0f, 0.001f },
+        { "stereo_max", VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 358.0f, 1000.0f },
+        { "mercator_min", VD_MERCATOR, VD_MERCATOR, 0.0f, 1.0f, 0.001f },
+        { "mercator_max", VD_MERCATOR, VD_MERCATOR, 0.0f, 360.0f, 1000.0f },
+        { "equirect_min", VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 1.0f, 0.001f },
+        { "equirect_max", VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 360.0f, 1000.0f },
+        { "rect_panini_reverse", VD_PANINI, VD_RECTILINEAR, 0.5f, 100.0f, 1.6f },
+        { "rect_panini_quarter", VD_RECTILINEAR, VD_PANINI, 0.25f, 120.0f, aspect },
+        { "rect_panini_reverse_threeq", VD_PANINI, VD_RECTILINEAR, 0.75f, 120.0f, aspect },
+        { "panini_mercator_reverse", VD_MERCATOR, VD_PANINI, 0.5f, 200.0f, 1.6f },
+        { "stereo_equirect_reverse", VD_EQUIRECTANGULAR, VD_STEREOGRAPHIC, 0.4f, 90.0f, 1.0f },
+        { "rect_equirect", VD_RECTILINEAR, VD_EQUIRECTANGULAR, 0.5f, 90.0f, 1.5f },
+        { "equirect_rect_reverse", VD_EQUIRECTANGULAR, VD_RECTILINEAR, 0.5f, 90.0f, 1.5f },
+        { "mercator_equirect", VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 80.0f, 1.0f },
+        { "wide_stereo_equirect", VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.5f, 300.0f, 1.0f },
+        { "wide_panini_equirect", VD_PANINI, VD_EQUIRECTANGULAR, 0.5f, 300.0f, 1.0f },
     };
     for (size_t i = 0; i < sizeof(lens_cases) / sizeof(lens_cases[0]); i++) {
         vd_projector p = vd_projector_create(
@@ -530,26 +600,61 @@ int main(void)
     vd_projector bad = vd_projector_create(
         VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
     bad.blend = -0.5f;
-    renderer_upload_lens(&renderer, &bad);
+    renderer_upload_raw(&renderer, &bad);
     run_cases(&renderer, &bad, "bad_blend");
 
     bad = vd_projector_create(
         VD_PANINI, VD_MERCATOR, 0.5f, 120.0f, aspect);
     bad.aspect = NAN;
-    renderer_upload_lens(&renderer, &bad);
+    renderer_upload_raw(&renderer, &bad);
     run_cases(&renderer, &bad, "bad_aspect");
 
     bad = vd_projector_create(
         VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 100.0f, aspect);
     bad.scale[2] = 0.0f;
-    renderer_upload_lens(&renderer, &bad);
+    renderer_upload_raw(&renderer, &bad);
     run_cases(&renderer, &bad, "bad_scale");
 
     bad = vd_projector_create(
         VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 100.0f, aspect);
     bad.projection_a = (vd_projection)9;
-    renderer_upload_lens(&renderer, &bad);
+    renderer_upload_raw(&renderer, &bad);
     run_cases(&renderer, &bad, "bad_projection");
+
+    bad = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    bad.hfov_deg = 0.0f;
+    renderer_upload_raw(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_hfov_low");
+
+    bad = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    bad.hfov_deg = 361.0f;
+    renderer_upload_raw(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_hfov_high");
+
+    bad = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    bad.hfov_deg = 101.0f;
+    renderer_upload_raw(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_hfov_mismatch");
+
+    bad = vd_projector_create(
+        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
+    bad.scale[0] += 0.25f;
+    renderer_upload_raw(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_scale_drift");
+
+    bad = vd_projector_create(
+        VD_PANINI, VD_MERCATOR, 0.5f, 120.0f, aspect);
+    {
+        vd_projection swap = bad.projection_a;
+        bad.projection_a = bad.projection_b;
+        bad.projection_b = swap;
+        bad.blend = 1.0f - bad.blend;
+    }
+    renderer_upload_raw(&renderer, &bad);
+    run_cases(&renderer, &bad, "bad_order");
 
     glfwMakeContextCurrent(NULL);
     glfwDestroyWindow(window);

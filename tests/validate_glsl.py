@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Write embedded GLSL snippets via test_veduta and validate with glslang."""
+"""Validate the checked-in GLSL 330 snippets with glslangValidator."""
 
 from __future__ import annotations
 
-import argparse
 import os
 import pathlib
 import shutil
@@ -13,6 +12,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+GLSL = ROOT / "glsl"
 
 
 def find_validator() -> str | None:
@@ -30,15 +30,19 @@ def find_validator() -> str | None:
     return shutil.which("glslangValidator") or shutil.which("glslang")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("test_binary", help="path to the built test_veduta executable")
-    args = parser.parse_args()
+def ray_source() -> str:
+    return (
+        (GLSL / "veduta_defs.glsl").read_text(encoding="utf-8")
+        + "\n"
+        + (GLSL / "veduta_ray.glsl").read_text(encoding="utf-8")
+    )
 
-    test_binary = pathlib.Path(args.test_binary)
-    if not test_binary.is_file():
-        print(f"test binary not found: {test_binary}", file=sys.stderr)
-        return 1
+
+def direct_source() -> str:
+    return (GLSL / "veduta_direct.glsl").read_text(encoding="utf-8")
+
+
+def main() -> int:
     try:
         validator = find_validator()
     except FileNotFoundError as exc:
@@ -52,16 +56,58 @@ def main() -> int:
         )
         return 0
 
+    ray = ray_source()
+    direct = direct_source()
+    fragment = (
+        "#version 330 core\n"
+        + ray
+        + "\n"
+        + "uniform vec2 uNdc;\n"
+        + "uniform float uAspect;\n"
+        + "uniform vec4 uScales;\n"
+        + "uniform ivec2 uProj;\n"
+        + "uniform float uBlend;\n"
+        + "uniform float uHfov;\n"
+        + "out vec4 fragColor;\n"
+        + "void main() {\n"
+        + "    vdProjectorUniforms u = vdProjectorUniforms(\n"
+        + "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
+        + "    vec3 ray = vd_screen_to_ray(uNdc, u);\n"
+        + "    fragColor = vec4(ray, 1.0);\n"
+        + "}\n"
+    )
+    vertex = (
+        "#version 330 core\n"
+        + ray
+        + "\n"
+        + direct
+        + "\n"
+        + "uniform vec3 uViewPos;\n"
+        + "uniform float uAspect;\n"
+        + "uniform vec4 uScales;\n"
+        + "uniform ivec2 uProj;\n"
+        + "uniform float uBlend;\n"
+        + "uniform float uHfov;\n"
+        + "uniform float uNear;\n"
+        + "uniform float uFar;\n"
+        + "void main() {\n"
+        + "    vdProjectorUniforms u = vdProjectorUniforms(\n"
+        + "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
+        + "    vec3 dir = vec3(0.0, 0.0, -1.0);\n"
+        + "    vec2 ndc = vd_forward_ndc(dir, u);\n"
+        + "    gl_Position = vd_direct_clip(vec3(ndc, -1.0), u, uNear, uFar);\n"
+        + "}\n"
+    )
+
     with tempfile.TemporaryDirectory(prefix="veduta-glsl-") as tmp:
         tmp_dir = pathlib.Path(tmp)
-        subprocess.run(
-            [str(test_binary), "--write-glsl", str(tmp_dir)], check=True
+        shaders = (
+            ("veduta_ray.frag", fragment),
+            ("veduta_direct.vert", vertex),
         )
-        for name in ("veduta_ray.frag", "veduta_direct.vert"):
+        for name, source in shaders:
             shader = tmp_dir / name
-            if not shader.is_file():
-                print(f"generated shader missing: {shader}", file=sys.stderr)
-                return 1
+            shader.write_text(source, encoding="utf-8")
             subprocess.run([validator, str(shader)], check=True)
     print("GLSL snippets validated")
     return 0

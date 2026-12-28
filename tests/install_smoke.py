@@ -24,9 +24,15 @@ MAIN_C = textwrap.dedent(
     int main(void)
     {
         vd_projector projector = vd_projector_auto(90.0f, 16.0f / 9.0f);
+        if (vd_projector_validate(&projector) != VD_OK) return 1;
+        vd_projection_uniforms u;
+        if (!vd_projector_uniforms(&projector, &u)) return 1;
+        if (vd_projector_direct_support(&projector) != VD_DIRECT_FULL) return 1;
         float ray[3];
         if (vd_screen_to_ray(&projector, 0.0f, 0.0f, ray) != VD_OK) return 1;
-        printf("%s\\n", vd_projection_info_get(projector.projection_a)->name);
+        const char *glsl = (vd_glsl_ray() != NULL && vd_glsl_direct() != NULL)
+            ? "glsl" : "cpu";
+        printf("%s %s\\n", vd_projection_info_get(projector.projection_a)->name, glsl);
         return 0;
     }
     """
@@ -43,14 +49,19 @@ CONSUMER_CMAKE = textwrap.dedent(
 )
 
 
-def run(command: list[str], *, env: dict[str, str] | None = None) -> str:
+def run(
+    command: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    expect_output: bool = True,
+) -> str:
     result = subprocess.run(
         command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
     if result.returncode != 0:
         print(result.stdout, file=sys.stderr)
         raise subprocess.CalledProcessError(result.returncode, command)
-    return result.stdout
+    return result.stdout if expect_output else ""
 
 
 def default_config(build_dir: pathlib.Path) -> str:
@@ -68,7 +79,6 @@ def header_version() -> str:
     header = (ROOT / "include" / "veduta.h").read_text(encoding="utf-8")
     parts = []
     for component in ("MAJOR", "MINOR", "PATCH"):
-        marker = f"#define VD_VERSION_{component} "
         value = None
         for line in header.splitlines():
             fields = line.split()
@@ -89,14 +99,56 @@ def find_run_executable(directory: pathlib.Path, name: str) -> pathlib.Path:
     raise RuntimeError(f"built executable not found: {name}")
 
 
+def runtime_env(prefix: pathlib.Path) -> dict[str, str]:
+    env = os.environ.copy()
+    paths = [
+        prefix / "lib",
+        prefix / "lib64",
+        prefix / "bin",
+    ]
+    existing = env.get("PATH", "")
+    env["PATH"] = os.pathsep.join([*(str(p) for p in paths), existing])
+    for variable in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        old = env.get(variable, "")
+        env[variable] = os.pathsep.join(
+            [*(str(p) for p in paths), old]
+        ).rstrip(os.pathsep)
+    return env
+
+
+def shared_library_present(installed: list[pathlib.Path]) -> bool:
+    for path in installed:
+        name = path.name
+        if (
+            name.startswith("libveduta.so")
+            or name.startswith("libveduta.dylib")
+            or name.startswith("veduta.dll")
+            or name.startswith("libveduta.dll")
+        ):
+            return True
+    return False
+
+
+def static_library_present(installed: list[pathlib.Path]) -> bool:
+    return any(
+        path.name in ("veduta.lib", "libveduta.a", "libveduta.lib")
+        for path in installed
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", help="configured and built CMake directory")
     parser.add_argument("--config", help="multi-config configuration (default: auto)")
+    parser.add_argument("--glsl", choices=("ON", "OFF"), required=True)
+    parser.add_argument("--shared", choices=("ON", "OFF"), required=True)
     args = parser.parse_args()
 
     build_dir = pathlib.Path(args.build_dir).resolve()
     config = args.config or default_config(build_dir)
+    glsl_enabled = args.glsl == "ON"
+    shared_enabled = args.shared == "ON"
+    expected_output = "rectilinear glsl" if glsl_enabled else "rectilinear cpu"
 
     with tempfile.TemporaryDirectory(prefix="veduta-install-") as tmp:
         scratch = pathlib.Path(tmp)
@@ -118,6 +170,7 @@ def main() -> int:
 
         required_names = {
             "veduta.h": None,
+            "veduta_defs.inc": None,
             "veduta.3": None,
             "vedutaConfig.cmake": None,
             "veduta.pc": None,
@@ -133,15 +186,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        library = next(
-            (
-                path
-                for path in installed
-                if path.name in ("veduta.lib", "libveduta.a")
-            ),
-            None,
-        )
-        if library is None:
+        if shared_enabled:
+            if not shared_library_present(installed):
+                print("installed shared library missing", file=sys.stderr)
+                return 1
+        elif not static_library_present(installed):
             print("installed static library missing", file=sys.stderr)
             return 1
 
@@ -175,10 +224,10 @@ def main() -> int:
         )
         run(["cmake", "--build", str(cmake_build), "--config", config, "--parallel"])
         consumer = find_run_executable(cmake_build, "consumer")
-        output = run([str(consumer)]).strip()
-        if output != "rectilinear":
+        output = run([str(consumer)], env=runtime_env(prefix)).strip()
+        if output != expected_output:
             print(
-                f"CMake consumer printed {output!r}, expected 'rectilinear'",
+                f"CMake consumer printed {output!r}, expected {expected_output!r}",
                 file=sys.stderr,
             )
             return 1
@@ -189,7 +238,7 @@ def main() -> int:
         if pkg_config is None:
             print("pkg-config not found; skipped pkg-config consumer")
         else:
-            env = os.environ.copy()
+            env = runtime_env(prefix)
             existing = env.get("PKG_CONFIG_PATH", "")
             env["PKG_CONFIG_PATH"] = (
                 str(relocated_pc.parent)
@@ -208,18 +257,27 @@ def main() -> int:
                 run([pkg_config, "--cflags", "veduta"], env=env),
                 posix=(os.name != "nt"),
             )
+            libs_args = ["--libs"]
+            if not shared_enabled:
+                libs_args.append("--static")
+            libs_args.append("veduta")
             libs = shlex.split(
-                run([pkg_config, "--libs", "--static", "veduta"], env=env),
+                run([pkg_config, *libs_args], env=env),
                 posix=(os.name != "nt"),
             )
-            if os.name == "nt" and library.name == "veduta.lib":
-                # The pkg-config library was built with MSVC; a MinGW `cc`
-                # found on PATH is ABI-incompatible. The CMake consumer above
-                # already linked and ran against the installed library with
-                # the matching toolchain.
+            if shared_enabled and any("VEDUTA_SHARED" in flag for flag in cflags) is False:
                 print(
-                    "pkg-config metadata verified; MSVC link consumer skipped"
+                    "pkg-config shared Cflags missing -DVEDUTA_SHARED",
+                    file=sys.stderr,
                 )
+                return 1
+            if os.name == "nt" and any(
+                path.name in ("veduta.lib", "libveduta.lib") for path in installed
+            ):
+                # A pkg-config library built with MSVC is ABI-incompatible with
+                # a MinGW cc found on PATH. The CMake consumer above already
+                # linked and ran with the matching toolchain.
+                print("pkg-config metadata verified; MSVC link consumer skipped")
             else:
                 compiler = (
                     os.environ.get("CC")
@@ -243,16 +301,18 @@ def main() -> int:
                             *libs,
                         ]
                     )
-                    output = run([str(executable)]).strip()
-                    if output != "rectilinear":
+                    output = run([str(executable)], env=env).strip()
+                    if output != expected_output:
                         print(
                             f"pkg-config consumer printed {output!r}, "
-                            "expected 'rectilinear'",
+                            f"expected {expected_output!r}",
                             file=sys.stderr,
                         )
                         return 1
 
-    print("installed package consumers passed")
+    mode = "shared" if shared_enabled else "static"
+    glsl = "GLSL" if glsl_enabled else "CPU-only"
+    print(f"installed package consumers passed ({mode}, {glsl})")
     return 0
 
 

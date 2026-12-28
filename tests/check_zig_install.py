@@ -1,38 +1,113 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Verify `zig build` installed the header, static library, and man page."""
+"""Verify `zig build` installed the public headers, library, and man page."""
 
+from __future__ import annotations
+
+import argparse
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "zig-out"
+
+
+def is_shared(name: str) -> bool:
+    return (
+        name.startswith("libveduta.so")
+        or name.startswith("libveduta.dylib")
+        or name.startswith("veduta.dll")
+        or name.startswith("libveduta.dll")
+    )
+
+
+def is_static(name: str) -> bool:
+    return name in ("libveduta.a", "veduta.lib", "libveduta.lib") or (
+        name.startswith("libveduta.lib") and not name.endswith(".dll")
+    )
 
 
 def main() -> int:
-    errors = []
-    for relative in ("include/veduta.h", "share/man/man3/veduta.3"):
-        installed = OUT / relative
-        source = ROOT / ("include/veduta.h" if relative.startswith("include/") else "man/veduta.3")
-        if not installed.is_file():
-            errors.append(f"missing zig-out/{relative}")
-        elif installed.read_bytes() != source.read_bytes():
-            errors.append(f"zig-out/{relative} does not match source")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--prefix",
+        default="zig-out",
+        help="install prefix to verify (default: zig-out)",
+    )
+    parser.add_argument(
+        "--shared",
+        choices=("static", "shared"),
+        help="require the installed library to be static or shared",
+    )
+    args = parser.parse_args()
 
-    lib_dir = OUT / "lib"
-    libraries = [
+    out = pathlib.Path(args.prefix)
+    if not out.is_absolute():
+        out = ROOT / out
+    errors = []
+    for relative, source in (
+        ("include/veduta.h", ROOT / "include/veduta.h"),
+        ("include/veduta_defs.inc", ROOT / "include/veduta_defs.inc"),
+        ("share/man/man3/veduta.3", ROOT / "man/veduta.3"),
+    ):
+        installed = out / relative
+        if not installed.is_file():
+            errors.append(f"missing {out.relative_to(ROOT)}/{relative}"
+                          if out.is_relative_to(ROOT)
+                          else f"missing {installed}")
+        elif installed.read_bytes() != source.read_bytes():
+            errors.append(f"installed {relative} does not match source")
+
+    # Zig installs Unix libraries in lib, but Windows DLLs in bin with an
+    # import library in lib.
+    lib_dirs = [out / "lib", out / "bin"]
+    supported_names = (
+        "libveduta.a",
+        "veduta.lib",
+        "libveduta.lib",
+        "libveduta.so",
+        "libveduta.dylib",
+        "veduta.dll",
+        "libveduta.dll",
+    )
+    installed_libs = [
         path
-        for path in lib_dir.glob("*") if path.is_file()
-        and path.name in ("libveduta.a", "veduta.lib", "libveduta.lib")
-    ] if lib_dir.is_dir() else []
-    if len(libraries) != 1:
-        errors.append(f"expected one installed static library in zig-out/lib, found {len(libraries)}")
+        for directory in lib_dirs
+        if directory.is_dir()
+        for path in directory.glob("*")
+        if path.is_file() and path.name in supported_names
+    ]
+    if args.shared == "shared":
+        candidates = [path for path in installed_libs if is_shared(path.name)]
+    elif args.shared == "static":
+        candidates = [path for path in installed_libs if is_static(path.name)]
+    else:
+        candidates = installed_libs
+    # Versioned shared-library symlinks are accepted as aliases of the main file.
+    if not candidates and args.shared != "static":
+        candidates = [
+            path
+            for directory in lib_dirs
+            if directory.is_dir()
+            for path in directory.glob("*")
+            if path.is_file() and (
+                path.name.startswith("libveduta.so.")
+                or path.name.startswith("libveduta.dylib.")
+            )
+        ]
+
+    if len(candidates) != 1:
+        errors.append(
+            "expected one installed library in "
+            f"{' or '.join(str(directory) for directory in lib_dirs)}, "
+            f"found {len(candidates)}"
+        )
 
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
-    print(f"zig install tree verified: {libraries[0].name}")
+    label = out.name if out.is_relative_to(ROOT) else str(out)
+    print(f"zig install tree verified: {label}/{candidates[0].name}")
     return 0
 
 

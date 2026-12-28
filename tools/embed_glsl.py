@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Embed glsl/*.glsl into src/veduta_glsl.c and optionally verify sync."""
+"""Embed glsl/veduta_defs.glsl + ray/direct snippets into src/veduta_glsl.c."""
+
+from __future__ import annotations
 
 import argparse
 import pathlib
@@ -9,44 +11,71 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / "src" / "veduta_glsl.c"
 SOURCES = (
-    ("glsl_ray_source", ROOT / "glsl" / "veduta_ray.glsl"),
-    ("glsl_direct_source", ROOT / "glsl" / "veduta_direct.glsl"),
+    (
+        "glsl_ray_source",
+        (
+            ROOT / "glsl" / "veduta_defs.glsl",
+            ROOT / "glsl" / "veduta_ray.glsl",
+        ),
+    ),
+    (
+        "glsl_direct_source",
+        (ROOT / "glsl" / "veduta_direct.glsl",),
+    ),
 )
 
 
-def c_escape(line: str) -> str:
-    return (
-        line.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    )
+def c_char(value: int) -> str:
+    if value == 0x0A:
+        return "'\\n'"
+    if value == 0x0D:
+        return "'\\r'"
+    if value == 0x09:
+        return "'\\t'"
+    if value == 0x5C:
+        return "'\\\\'"
+    if value == 0x27:
+        return "'\\''"
+    if 0x20 <= value < 0x7F:
+        return f"'{chr(value)}'"
+    return f"0x{value:02x}"
 
 
 def render() -> str:
     parts = [
         "/* SPDX-License-Identifier: MPL-2.0 */",
         "/*",
-        " * Generated from glsl/veduta_ray.glsl and glsl/veduta_direct.glsl",
-        " * by tools/embed_glsl.py; do not edit.",
-        " * One C literal per GLSL line stays below the C99 4095-char limit.",
+        " * Generated from glsl/veduta_defs.glsl, glsl/veduta_ray.glsl, and",
+        " * glsl/veduta_direct.glsl by tools/embed_glsl.py; do not edit.",
+        " * Stored as byte arrays so the generated C avoids overlong string",
+        " * literals while remaining immutable static data.",
         " */",
         "",
         '#include "veduta.h"',
         "",
     ]
 
-    for name, path in SOURCES:
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines(keepends=True)
-        parts.append(f"static const char *const {name} =")
-        if not lines:
-            parts.append('    "";')
-        else:
-            for index, line in enumerate(lines):
-                suffix = ";" if index == len(lines) - 1 else ""
-                parts.append(f'    "{c_escape(line)}"{suffix}')
+    for name, paths in SOURCES:
+        data = b""
+        for path in paths:
+            data += path.read_bytes()
+        if data and not data.endswith(b"\n"):
+            data += b"\n"
+        parts.append(f"static const char {name}[] = {{")
+        line = "    "
+        for byte in data:
+            token = c_char(byte) + ","
+            if len(line) + len(token) > 78:
+                parts.append(line.rstrip())
+                line = "    "
+            line += token
+        token = "0x00"
+        if len(line) + len(token) > 78:
+            parts.append(line.rstrip())
+            line = "    "
+        line += token
+        parts.append(line.rstrip())
+        parts.append("};")
         parts.append("")
 
     parts.extend(
