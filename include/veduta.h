@@ -27,7 +27,7 @@ extern "C" {
 
 #define VD_VERSION_MAJOR 2
 #define VD_VERSION_MINOR 0
-#define VD_VERSION_PATCH 0
+#define VD_VERSION_PATCH 1
 
 /* Explicit symbol visibility for shared builds. */
 #ifndef VD_API
