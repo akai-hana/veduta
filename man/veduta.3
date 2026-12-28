@@ -982,7 +982,7 @@ this manual page, a relocatable CMake package exporting
 and a relocatable pkg-config file.
 The package files describe both static and shared builds; a shared
 pkg-config configuration adds
-.Dv -DVEDUTA_SHARED
+.Dv -DVD_SHARED
 to its compiler flags.
 .Pp
 The Zig build accepts matching options:
@@ -1067,8 +1067,9 @@ void main() {
 The C API requires C99 with standard math functions and IEEE 754 semantics.
 The generated snippets target GLSL 330.
 .Sh HISTORY
-Veduta 2.0.1 is the current release.
-This release pins CI actions and uses fixed runner labels.
+Veduta 3.0.0 is the current release.
+This release renames the VEDUTA_SHARED and VEDUTA_EXPORTS build definitions
+to VD_SHARED and VD_EXPORTS, matching the VD_ symbol prefix.
 Veduta 2.0.0 added the internal descriptor table, shared C/GLSL constant
 manifest, authoritative projector validation and reconfiguration, shader
 snapshot helpers, canonical blend ordering, direct-support result enum,

@@ -25,21 +25,21 @@
 extern "C" {
 #endif
 
-#define VD_VERSION_MAJOR 2
+#define VD_VERSION_MAJOR 3
 #define VD_VERSION_MINOR 0
-#define VD_VERSION_PATCH 1
+#define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */
 #ifndef VD_API
 #  if defined(_WIN32) || defined(__CYGWIN__)
-#    if defined(VEDUTA_EXPORTS)
+#    if defined(VD_EXPORTS)
 #      define VD_API __declspec(dllexport)
-#    elif defined(VEDUTA_SHARED)
+#    elif defined(VD_SHARED)
 #      define VD_API __declspec(dllimport)
 #    else
 #      define VD_API
 #    endif
-#  elif defined(__GNUC__) && (defined(VEDUTA_SHARED) || defined(VEDUTA_EXPORTS))
+#  elif defined(__GNUC__) && (defined(VD_SHARED) || defined(VD_EXPORTS))
 #    define VD_API __attribute__((visibility("default")))
 #  else
 #    define VD_API

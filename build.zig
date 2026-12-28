@@ -18,7 +18,7 @@ const c_flags_export = &.{
     "-Wstrict-prototypes",
     "-Woverlength-strings",
     "-Werror",
-    "-DVEDUTA_EXPORTS",
+    "-DVD_EXPORTS",
 };
 
 /// Attach Veduta's C sources, public include path, and libm (when needed).

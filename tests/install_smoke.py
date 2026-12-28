@@ -265,9 +265,9 @@ def main() -> int:
                 run([pkg_config, *libs_args], env=env),
                 posix=(os.name != "nt"),
             )
-            if shared_enabled and any("VEDUTA_SHARED" in flag for flag in cflags) is False:
+            if shared_enabled and any("VD_SHARED" in flag for flag in cflags) is False:
                 print(
-                    "pkg-config shared Cflags missing -DVEDUTA_SHARED",
+                    "pkg-config shared Cflags missing -DVD_SHARED",
                     file=sys.stderr,
                 )
                 return 1

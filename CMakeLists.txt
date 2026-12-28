@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.16)
-project(veduta VERSION 2.0.1 LANGUAGES C)
+project(veduta VERSION 3.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -74,8 +74,8 @@ if(VEDUTA_BUILD_SHARED)
         VISIBILITY_INLINES_HIDDEN YES
     )
     target_compile_definitions(veduta
-        PRIVATE VEDUTA_EXPORTS
-        PUBLIC VEDUTA_SHARED)
+        PRIVATE VD_EXPORTS
+        PUBLIC VD_SHARED)
 endif()
 veduta_enable_warnings(veduta)
 target_include_directories(veduta PUBLIC
@@ -140,7 +140,7 @@ else()
     set(VEDUTA_PC_PRIVATE_LIBS "")
 endif()
 if(VEDUTA_BUILD_SHARED)
-    set(VEDUTA_PC_DEFINES "-DVEDUTA_SHARED")
+    set(VEDUTA_PC_DEFINES "-DVD_SHARED")
 else()
     set(VEDUTA_PC_DEFINES "")
 endif()
@@ -159,7 +159,7 @@ if(VEDUTA_BUILD_TESTS)
     veduta_enable_warnings(test_veduta)
     target_link_libraries(test_veduta PRIVATE veduta)
     if(MSVC AND VEDUTA_BUILD_SHARED)
-        target_compile_definitions(test_veduta PRIVATE VEDUTA_SHARED)
+        target_compile_definitions(test_veduta PRIVATE VD_SHARED)
     endif()
     add_test(NAME test_veduta COMMAND test_veduta)
 
@@ -231,7 +231,7 @@ if(VEDUTA_BUILD_TESTS)
                     user32 gdi32 shell32)
             endif()
             if(MSVC AND VEDUTA_BUILD_SHARED)
-                target_compile_definitions(test_glsl_parity PRIVATE VEDUTA_SHARED)
+                target_compile_definitions(test_glsl_parity PRIVATE VD_SHARED)
             endif()
             add_test(NAME veduta_glsl_parity COMMAND test_glsl_parity)
             set_tests_properties(veduta_glsl_parity PROPERTIES
