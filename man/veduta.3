@@ -958,6 +958,7 @@ CMake builds a static library by default:
 .Bl -tag -width Ds
 .It Dv VEDUTA_ENABLE_GLSL
 Default ON.
+Embedding the GLSL snippets requires Python 3 at build time.
 Set OFF to build CPU-only math with the GLSL getters returning
 .Dv NULL ;
 the installed header and constants remain the same.
@@ -990,20 +991,24 @@ The Zig build accepts matching options:
 omits embedded GLSL strings and
 .Li -Dshared=true
 installs a shared C library instead of the default static one.
+Embedded GLSL generation uses Python 3 when GLSL is enabled.
 The Zig module still compiles the C sources into consuming Zig builds;
 the option controls the installed C library and embedded snippets.
 See
 .Sy README.md
 for build commands and the profile of the optional GLSL parity test.
 .Pp
-Embedded C sources are generated from
+.Pa glsl/veduta_defs.glsl
+is generated from
+.Pa include/veduta_defs.inc
+by
+.Pa tools/sync_defs.py .
+The embedded C source for
 .Pa glsl/veduta_defs.glsl ,
 .Pa glsl/veduta_ray.glsl ,
 and
 .Pa glsl/veduta_direct.glsl
-with
-.Pa tools/sync_defs.py
-and
+is generated into the build directory by
 .Pa tools/embed_glsl.py .
 .Sh EXAMPLES
 Resolve a projector once, then use either inverse or direct mapping:
@@ -1067,8 +1072,10 @@ void main() {
 The C API requires C99 with standard math functions and IEEE 754 semantics.
 The generated snippets target GLSL 330.
 .Sh HISTORY
-Veduta 3.0.0 is the current release.
-This release renames the VEDUTA_SHARED and VEDUTA_EXPORTS build definitions
+Veduta 3.0.1 is the current release.
+This release generates the embedded GLSL C source at build time and
+simplifies the C projection helpers.
+Veduta 3.0.0 renamed the VEDUTA_SHARED and VEDUTA_EXPORTS build definitions
 to VD_SHARED and VD_EXPORTS, matching the VD_ symbol prefix.
 Veduta 2.0.0 added the internal descriptor table, shared C/GLSL constant
 manifest, authoritative projector validation and reconfiguration, shader

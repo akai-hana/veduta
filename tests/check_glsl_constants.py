@@ -43,8 +43,7 @@ def main() -> int:
     for name in sorted(set(glsl_defs) - set(manifest)):
         errors.append(f"GLSL definitions has extra constant {name}")
 
-    # The checked-in generated C file must contain the exact generated GLSL
-    # definitions; tools/embed_glsl.py --check verifies byte-level sync too.
+    # The checked-in GLSL snippets must reference the shared definitions.
     glsl_ray = (ROOT / "glsl" / "veduta_ray.glsl").read_text(encoding="utf-8")
     glsl_direct = (ROOT / "glsl" / "veduta_direct.glsl").read_text(encoding="utf-8")
     combined = glsl_ray + "\n" + glsl_direct

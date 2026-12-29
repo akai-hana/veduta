@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Embed glsl/veduta_defs.glsl + ray/direct snippets into src/veduta_glsl.c."""
+"""Generate a C source file embedding the Veduta GLSL snippets."""
 
 from __future__ import annotations
 
 import argparse
 import pathlib
-import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = ROOT / "src" / "veduta_glsl.c"
 SOURCES = (
     (
         "glsl_ray_source",
@@ -98,37 +96,9 @@ def render() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="verify the output file matches the GLSL sources without writing",
-    )
-    parser.add_argument(
-        "output",
-        nargs="?",
-        type=pathlib.Path,
-        default=DEFAULT_OUTPUT,
-        help=f"generated C file (default: {DEFAULT_OUTPUT})",
-    )
+    parser.add_argument("output", type=pathlib.Path, help="generated C source file")
     args = parser.parse_args()
-    expected = render()
-    output = args.output
-    if args.check:
-        try:
-            actual = output.read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"GLSL embed check failed: {exc}", file=sys.stderr)
-            return 1
-        if actual != expected:
-            print(
-                "GLSL embed drift detected: run python3 tools/embed_glsl.py",
-                file=sys.stderr,
-            )
-            return 1
-        print("embedded GLSL is in sync")
-        return 0
-    output.write_text(expected, encoding="utf-8", newline="\n")
-    print(f"wrote {output}")
+    args.output.write_text(render(), encoding="utf-8", newline="\n")
     return 0
 
 

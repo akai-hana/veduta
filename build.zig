@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 const std = @import("std");
 
-const c_flags = &.{
+const c_flags = [_][]const u8{
     "-std=c99",
     "-Wall",
     "-Wextra",
@@ -10,38 +10,26 @@ const c_flags = &.{
     "-Woverlength-strings",
     "-Werror",
 };
-const c_flags_export = &.{
-    "-std=c99",
-    "-Wall",
-    "-Wextra",
-    "-Wpedantic",
-    "-Wstrict-prototypes",
-    "-Woverlength-strings",
-    "-Werror",
-    "-DVD_EXPORTS",
-};
+const c_flags_export = c_flags ++ [_][]const u8{"-DVD_EXPORTS"};
 
 /// Attach Veduta's C sources, public include path, and libm (when needed).
 fn addVedutaC(
     b: *std.Build,
     module: *std.Build.Module,
     target: std.Build.ResolvedTarget,
-    glsl: bool,
+    glsl_source: std.Build.LazyPath,
     exports: bool,
 ) void {
     module.addIncludePath(b.path("include"));
-    const flags: []const []const u8 = if (exports) c_flags_export else c_flags;
-    if (glsl) {
-        module.addCSourceFiles(.{
-            .files = &.{ "src/veduta.c", "src/veduta_glsl.c" },
-            .flags = flags,
-        });
-    } else {
-        module.addCSourceFiles(.{
-            .files = &.{ "src/veduta.c", "src/veduta_glsl_stub.c" },
-            .flags = flags,
-        });
-    }
+    const flags: []const []const u8 = if (exports) &c_flags_export else &c_flags;
+    module.addCSourceFile(.{
+        .file = b.path("src/veduta.c"),
+        .flags = flags,
+    });
+    module.addCSourceFile(.{
+        .file = glsl_source,
+        .flags = flags,
+    });
     if (target.result.os.tag != .windows) {
         module.linkSystemLibrary("m", .{});
     }
@@ -52,6 +40,18 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const glsl = b.option(bool, "glsl", "Embed GLSL snippets (default: true)") orelse true;
     const shared = b.option(bool, "shared", "Build an installed shared library (default: false)") orelse false;
+
+    const glsl_source: std.Build.LazyPath = if (glsl) blk: {
+        const python = b.findProgram(.{ .names = &.{ "python3", "python" } }) orelse
+            @panic("Python 3 is required when GLSL embedding is enabled");
+        const generate = b.addSystemCommand(&.{python});
+        generate.addFileArg(b.path("tools/embed_glsl.py"));
+        const output = generate.addOutputFileArg("veduta_glsl.c");
+        generate.addFileInput(b.path("glsl/veduta_defs.glsl"));
+        generate.addFileInput(b.path("glsl/veduta_ray.glsl"));
+        generate.addFileInput(b.path("glsl/veduta_direct.glsl"));
+        break :blk output;
+    } else b.path("src/veduta_glsl_stub.c");
 
     // Zig 0.17 removed @cImport; translate the public header into a module.
     const translate_c = b.addTranslateC(.{
@@ -70,7 +70,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     mod.addImport("veduta_c", c_mod);
-    addVedutaC(b, mod, target, glsl, false);
+    addVedutaC(b, mod, target, glsl_source, false);
 
     // C library for non-Zig consumers / installation.
     const lib_mod = b.createModule(.{
@@ -78,7 +78,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    addVedutaC(b, lib_mod, target, glsl, shared);
+    addVedutaC(b, lib_mod, target, glsl_source, shared);
     const lib = b.addLibrary(.{
         .name = "veduta",
         .linkage = if (shared) .dynamic else .static,
@@ -109,50 +109,35 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    addVedutaC(b, c_tests.root_module, target, glsl, false);
+    addVedutaC(b, c_tests.root_module, target, glsl_source, false);
     c_tests.root_module.addCSourceFiles(.{
         .files = &.{"tests/test_veduta.c"},
-        .flags = c_flags,
+        .flags = &c_flags,
     });
     const run_c_tests = b.addRunArtifact(c_tests);
 
-    // Cross-file version, constant, GLSL embedding, GLSL validation, docs, and
-    // manpage checks use portable Python scripts when a host interpreter is
-    // available.
+    // Cross-file version, constant, GLSL validation, docs, and manpage checks
+    // use portable Python scripts when a host interpreter is available.
     const test_step = b.step("test", "Run C, Zig, and repository checks");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
     if (b.findProgram(.{ .names = &.{ "python3", "python" } })) |python| {
-        const run_version_check = b.addSystemCommand(&.{python});
-        run_version_check.addFileArg(b.path("tests/check_version.py"));
-
-        const run_defs_sync = b.addSystemCommand(&.{python});
-        run_defs_sync.addFileArg(b.path("tools/sync_defs.py"));
-        run_defs_sync.addArg("--check");
-
-        const run_glsl_sync = b.addSystemCommand(&.{python});
-        run_glsl_sync.addFileArg(b.path("tools/embed_glsl.py"));
-        run_glsl_sync.addArg("--check");
-        run_glsl_sync.addFileArg(b.path("src/veduta_glsl.c"));
-
-        const run_constants = b.addSystemCommand(&.{python});
-        run_constants.addFileArg(b.path("tests/check_glsl_constants.py"));
-
-        const run_docs = b.addSystemCommand(&.{python});
-        run_docs.addFileArg(b.path("tests/check_docs.py"));
-
-        const run_manpage_check = b.addSystemCommand(&.{python});
-        run_manpage_check.addFileArg(b.path("tests/validate_manpage.py"));
-
-        const run_glsl_check = b.addSystemCommand(&.{python});
-        run_glsl_check.addFileArg(b.path("tests/validate_glsl.py"));
-
-        test_step.dependOn(&run_version_check.step);
-        test_step.dependOn(&run_defs_sync.step);
-        test_step.dependOn(&run_glsl_sync.step);
-        test_step.dependOn(&run_constants.step);
-        test_step.dependOn(&run_docs.step);
-        test_step.dependOn(&run_manpage_check.step);
-        test_step.dependOn(&run_glsl_check.step);
+        const checks = [_]struct {
+            script: []const u8,
+            args: []const []const u8,
+        }{
+            .{ .script = "tests/check_version.py", .args = &.{} },
+            .{ .script = "tools/sync_defs.py", .args = &.{"--check"} },
+            .{ .script = "tests/check_glsl_constants.py", .args = &.{} },
+            .{ .script = "tests/check_docs.py", .args = &.{} },
+            .{ .script = "tests/validate_manpage.py", .args = &.{} },
+            .{ .script = "tests/validate_glsl.py", .args = &.{} },
+        };
+        for (checks) |check| {
+            const run_check = b.addSystemCommand(&.{python});
+            run_check.addFileArg(b.path(check.script));
+            for (check.args) |arg| run_check.addArg(arg);
+            test_step.dependOn(&run_check.step);
+        }
     }
 }

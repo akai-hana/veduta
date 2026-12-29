@@ -14,6 +14,8 @@ import sys
 import tempfile
 import textwrap
 
+from check_version import header_version
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 MAIN_C = textwrap.dedent(
@@ -73,22 +75,6 @@ def default_config(build_dir: pathlib.Path) -> str:
                 if value:
                     return value
     return "Release"
-
-
-def header_version() -> str:
-    header = (ROOT / "include" / "veduta.h").read_text(encoding="utf-8")
-    parts = []
-    for component in ("MAJOR", "MINOR", "PATCH"):
-        value = None
-        for line in header.splitlines():
-            fields = line.split()
-            if fields[:2] == ["#define", f"VD_VERSION_{component}"]:
-                value = fields[2]
-                break
-        if value is None:
-            raise RuntimeError(f"missing VD_VERSION_{component}")
-        parts.append(value)
-    return ".".join(parts)
 
 
 def find_run_executable(directory: pathlib.Path, name: str) -> pathlib.Path:

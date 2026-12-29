@@ -62,23 +62,11 @@ bool vd_uniforms_ok(vdProjectorUniforms u) {
         return false;
     if (!vd_proj_ok(u.projection_a) || !vd_proj_ok(u.projection_b) ||
         u.projection_a > u.projection_b) return false;
-    if (!vd_scale_ok(u.scale.x) || !vd_scale_ok(u.scale.y) ||
-        !vd_scale_ok(u.scale.z) || !vd_scale_ok(u.scale.w)) return false;
-    if (!vd_scale_matches(u.scale.x,
-            vd_projection_scale_for_hfov(VD_PROJ_RECTILINEAR, u.hfov_deg)))
-        return false;
-    if (!vd_scale_matches(u.scale.y,
-            vd_projection_scale_for_hfov(VD_PROJ_PANINI, u.hfov_deg)))
-        return false;
-    if (!vd_scale_matches(u.scale.z,
-            vd_projection_scale_for_hfov(VD_PROJ_STEREOGRAPHIC, u.hfov_deg)))
-        return false;
-    if (!vd_scale_matches(u.scale.w,
-            vd_projection_scale_for_hfov(VD_PROJ_MERCATOR, u.hfov_deg)))
-        return false;
-    if (!vd_scale_matches(u.scale.w,
-            vd_projection_scale_for_hfov(VD_PROJ_EQUIRECTANGULAR, u.hfov_deg)))
-        return false;
+    for (int p = 0; p < VD_PROJ_COUNT; p++) {
+        if (!vd_scale_matches(vd_projection_scale_for(p, u.scale),
+                vd_projection_scale_for_hfov(p, u.hfov_deg)))
+            return false;
+    }
     return true;
 }
 
@@ -122,7 +110,9 @@ bool vd_inverse_component(vec2 c, int p, float s, out vec3 r) {
             abs(lat) > VD_INTERNAL_HALF_PI) return false;
         float cl = cos(lat);
         r = vec3(sin(lon) * cl, sin(lat), cos(lon) * cl);
-    } else return false;
+    } else {
+        return false;
+    }
     if (!vd_finite3(r)) { r = vec3(0.0); return false; }
     return true;
 }

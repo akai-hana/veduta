@@ -1282,73 +1282,8 @@ static void test_glsl(void)
     CHECK(strstr(direct, "uniform ") == NULL);
 }
 
-static int write_glsl_files(const char *dir)
+int main(void)
 {
-    char path[1024];
-    const char *ray = vd_glsl_ray();
-    const char *direct = vd_glsl_direct();
-    if (ray == NULL || direct == NULL) return 1;
-
-    int n = snprintf(path, sizeof(path), "%s/veduta_ray.frag", dir);
-    if (n < 0 || (size_t)n >= sizeof(path)) return 1;
-    FILE *f = fopen(path, "wb");
-    if (f == NULL) return 1;
-    fprintf(f, "#version 330 core\n%s\n", ray);
-    fprintf(f,
-        "uniform vec2 uNdc;\n"
-        "uniform float uAspect;\n"
-        "uniform vec4 uScales;\n"
-        "uniform ivec2 uProj;\n"
-        "uniform float uBlend;\n"
-        "uniform float uHfov;\n"
-        "out vec4 fragColor;\n"
-        "void main() {\n"
-        "    vdProjectorUniforms u = vdProjectorUniforms(\n"
-        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
-        "    vec3 ray = vd_screen_to_ray(uNdc, u);\n"
-        "    fragColor = vec4(ray, 1.0);\n"
-        "}\n");
-    if (fclose(f) != 0) return 1;
-
-    n = snprintf(path, sizeof(path), "%s/veduta_direct.vert", dir);
-    if (n < 0 || (size_t)n >= sizeof(path)) return 1;
-    f = fopen(path, "wb");
-    if (f == NULL) return 1;
-    fprintf(f, "#version 330 core\n%s\n%s\n", ray, direct);
-    fprintf(f,
-        "uniform vec3 uViewPos;\n"
-        "uniform float uAspect;\n"
-        "uniform vec4 uScales;\n"
-        "uniform ivec2 uProj;\n"
-        "uniform float uBlend;\n"
-        "uniform float uHfov;\n"
-        "uniform float uNear;\n"
-        "uniform float uFar;\n"
-        "void main() {\n"
-        "    vdProjectorUniforms u = vdProjectorUniforms(\n"
-        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
-        "    vec3 dir = vec3(0.0, 0.0, -1.0);\n"
-        "    vec2 ndc = vd_forward_ndc(dir, u);\n"
-        "    gl_Position = vd_direct_clip(vec3(ndc, -1.0), u, uNear, uFar);\n"
-        "}\n");
-    if (fclose(f) != 0) return 1;
-    return 0;
-}
-
-int main(int argc, char **argv)
-{
-    if (argc == 3 && strcmp(argv[1], "--write-glsl") == 0) {
-        if (write_glsl_files(argv[2]) != 0) {
-            fprintf(stderr, "failed to write GLSL files\n");
-            return 1;
-        }
-        return 0;
-    }
-    if (argc != 1) {
-        fprintf(stderr, "usage: %s [--write-glsl DIR]\n", argv[0]);
-        return 2;
-    }
-
     test_info();
     test_fov();
     test_projection_fov();

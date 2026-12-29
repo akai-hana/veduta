@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.16)
-project(veduta VERSION 3.0.0 LANGUAGES C)
+project(veduta VERSION 3.0.1 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -52,7 +52,20 @@ else()
 endif()
 
 if(VEDUTA_ENABLE_GLSL)
-    set(VEDUTA_GLSL_SOURCE src/veduta_glsl.c)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(VEDUTA_GLSL_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/veduta_glsl.c)
+    add_custom_command(
+        OUTPUT ${VEDUTA_GLSL_SOURCE}
+        COMMAND Python3::Interpreter
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py
+            ${VEDUTA_GLSL_SOURCE}
+        DEPENDS
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_defs.glsl
+            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_ray.glsl
+            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_direct.glsl
+        VERBATIM
+    )
 else()
     set(VEDUTA_GLSL_SOURCE src/veduta_glsl_stub.c)
 endif()
@@ -148,62 +161,46 @@ configure_file(cmake/veduta.pc.in ${CMAKE_CURRENT_BINARY_DIR}/veduta.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/veduta.pc
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 
-if(VEDUTA_BUILD_TESTS)
-    enable_testing()
-    add_executable(test_veduta tests/test_veduta.c)
-    set_target_properties(test_veduta PROPERTIES
+function(veduta_add_c_test target source)
+    add_executable(${target} ${source})
+    set_target_properties(${target} PROPERTIES
         C_STANDARD 99
         C_STANDARD_REQUIRED YES
         C_EXTENSIONS NO
     )
-    veduta_enable_warnings(test_veduta)
-    target_link_libraries(test_veduta PRIVATE veduta)
+    veduta_enable_warnings(${target})
     if(MSVC AND VEDUTA_BUILD_SHARED)
-        target_compile_definitions(test_veduta PRIVATE VD_SHARED)
+        target_compile_definitions(${target} PRIVATE VD_SHARED)
     endif()
+endfunction()
+
+function(veduta_add_python_test name script)
+    add_test(NAME ${name}
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/${script} ${ARGN})
+endfunction()
+
+if(VEDUTA_BUILD_TESTS)
+    enable_testing()
+    veduta_add_c_test(test_veduta tests/test_veduta.c)
+    target_link_libraries(test_veduta PRIVATE veduta)
     add_test(NAME test_veduta COMMAND test_veduta)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
-        add_test(NAME veduta_version
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.py)
-        add_test(NAME veduta_defs_sync
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tools/sync_defs.py --check)
-        add_test(NAME veduta_glsl_sync
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py --check
-                    ${CMAKE_CURRENT_SOURCE_DIR}/src/veduta_glsl.c)
-        add_test(NAME veduta_constants
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_glsl_constants.py)
-        add_test(NAME veduta_docs
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs.py)
-        add_test(NAME veduta_glsl
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_glsl.py)
-        add_test(NAME veduta_manpage
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_manpage.py)
+        veduta_add_python_test(veduta_version tests/check_version.py)
+        veduta_add_python_test(veduta_defs_sync tools/sync_defs.py --check)
+        veduta_add_python_test(veduta_constants tests/check_glsl_constants.py)
+        veduta_add_python_test(veduta_docs tests/check_docs.py)
+        veduta_add_python_test(veduta_glsl tests/validate_glsl.py)
+        veduta_add_python_test(veduta_manpage tests/validate_manpage.py)
         if(NOT VEDUTA_ENABLE_SANITIZERS)
-            if(VEDUTA_ENABLE_GLSL)
-                set(VEDUTA_SMOKE_GLSL ON)
-            else()
-                set(VEDUTA_SMOKE_GLSL OFF)
-            endif()
-            if(VEDUTA_BUILD_SHARED)
-                set(VEDUTA_SMOKE_SHARED ON)
-            else()
-                set(VEDUTA_SMOKE_SHARED OFF)
-            endif()
             add_test(NAME veduta_install_smoke
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/install_smoke.py
                         ${CMAKE_BINARY_DIR}
-                        --glsl ${VEDUTA_SMOKE_GLSL}
-                        --shared ${VEDUTA_SMOKE_SHARED})
+                        --glsl $<IF:$<BOOL:${VEDUTA_ENABLE_GLSL}>,ON,OFF>
+                        --shared $<IF:$<BOOL:${VEDUTA_BUILD_SHARED}>,ON,OFF>)
         endif()
     else()
         message(STATUS
@@ -215,13 +212,7 @@ if(VEDUTA_BUILD_TESTS)
         find_path(GLFW_INCLUDE_DIR NAMES GLFW/glfw3.h)
         find_library(GLFW_LIBRARY NAMES glfw glfw3)
         if(OpenGL_FOUND AND GLFW_INCLUDE_DIR AND GLFW_LIBRARY)
-            add_executable(test_glsl_parity tests/test_glsl_parity.c)
-            set_target_properties(test_glsl_parity PROPERTIES
-                C_STANDARD 99
-                C_STANDARD_REQUIRED YES
-                C_EXTENSIONS NO
-            )
-            veduta_enable_warnings(test_glsl_parity)
+            veduta_add_c_test(test_glsl_parity tests/test_glsl_parity.c)
             target_include_directories(test_glsl_parity PRIVATE
                 ${GLFW_INCLUDE_DIR})
             target_link_libraries(test_glsl_parity PRIVATE
@@ -229,9 +220,6 @@ if(VEDUTA_BUILD_TESTS)
             if(WIN32)
                 target_link_libraries(test_glsl_parity PRIVATE
                     user32 gdi32 shell32)
-            endif()
-            if(MSVC AND VEDUTA_BUILD_SHARED)
-                target_compile_definitions(test_glsl_parity PRIVATE VD_SHARED)
             endif()
             add_test(NAME veduta_glsl_parity COMMAND test_glsl_parity)
             set_tests_properties(veduta_glsl_parity PROPERTIES

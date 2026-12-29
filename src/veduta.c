@@ -15,11 +15,11 @@ typedef struct vd_projection_ops {
     vd_projection_info info;
     vd_projection id;
     unsigned scale_slot;
-    float (*scale)(const vd_projector *projector, float aspect);
+    float (*hfov_scale)(float hfov_deg);
     float (*hfov_to_vfov)(float hfov_deg, float aspect);
     float (*vfov_to_hfov)(float vfov_deg, float aspect);
-    int (*forward)(const vd_projector *projector, const float normalized[3], float out[2]);
-    int (*inverse)(const vd_projector *projector, const float ndc[2], float out[3]);
+    int (*forward)(float scale, const float normalized[3], float out[2]);
+    int (*inverse)(float scale, const float ndc[2], float out[3]);
 } vd_projection_ops;
 
 static float clampf(float value, float lo, float hi)
@@ -58,9 +58,24 @@ static int valid_projection(vd_projection projection)
     return (int)projection >= 0 && (int)projection < VD_PROJ_COUNT;
 }
 
+static int finite3(const float v[3])
+{
+    return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
+}
+
 static int valid_scale(float scale)
 {
     return isfinite(scale) && scale >= VD_INTERNAL_MIN_SCALE;
+}
+
+static int scaled_ndc(float scale, const float ndc[2], float *x, float *y)
+{
+    if (!valid_scale(scale) || !isfinite(ndc[0]) || !isfinite(ndc[1])) {
+        return 0;
+    }
+    *x = ndc[0] * scale;
+    *y = ndc[1] * scale;
+    return isfinite(*x) && isfinite(*y);
 }
 
 static int scale_matches(float actual, float expected)
@@ -79,7 +94,7 @@ static int scale_matches(float actual, float expected)
  * overflow. */
 static int normalize3(const float in[3], float out[3])
 {
-    if (!isfinite(in[0]) || !isfinite(in[1]) || !isfinite(in[2])) return 0;
+    if (!finite3(in)) return 0;
     float m = fmaxf(fabsf(in[0]), fmaxf(fabsf(in[1]), fabsf(in[2])));
     if (!(m > 0.0f) || !isfinite(m)) return 0;
     float x = in[0] / m;
@@ -103,12 +118,6 @@ static float rectilinear_hfov_scale(float hfov_deg)
     return tanf(h * VD_DEG2RAD * 0.5f);
 }
 
-static float rectilinear_scale(const vd_projector *p, float aspect)
-{
-    (void)aspect;
-    return rectilinear_hfov_scale(p->hfov_deg);
-}
-
 static float rectilinear_hfov_to_vfov(float hfov_deg, float aspect)
 {
     float y = rectilinear_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
@@ -127,30 +136,23 @@ static float rectilinear_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_RECTILINEAR);
 }
 
-static int rectilinear_inverse(const vd_projector *p, const float ndc[2], float out[3])
+static int rectilinear_inverse(float scale, const float ndc[2], float out[3])
 {
     out[0] = out[1] = out[2] = 0.0f;
-    float scale = p->scale[0];
-    if (!isfinite(ndc[0]) || !isfinite(ndc[1]) || !valid_scale(scale)) return 0;
-    float x = ndc[0] * scale;
-    float y = ndc[1] * scale;
-    if (!isfinite(x) || !isfinite(y)) return 0;
+    float x, y;
+    if (!scaled_ndc(scale, ndc, &x, &y)) return 0;
     float sum = 1.0f + x * x + y * y;
     if (!isfinite(sum) || sum <= 0.0f) return 0;
     float inv = 1.0f / sqrtf(sum);
     out[0] = x * inv;
     out[1] = y * inv;
     out[2] = inv;
-    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+    return finite3(out);
 }
 
-static int rectilinear_forward(
-    const vd_projector *p,
-    const float q[3],
-    float out[2])
+static int rectilinear_forward(float scale, const float q[3], float out[2])
 {
     out[0] = out[1] = 0.0f;
-    float scale = p->scale[0];
     if (!valid_scale(scale)) return VD_INVALID;
     if (!(q[2] > VD_INTERNAL_EPS)) return VD_BEHIND;
     float cx = (q[0] / q[2]) / scale;
@@ -171,12 +173,6 @@ static float panini_hfov_scale(float hfov_deg)
     return 2.0f * tanf(h * VD_DEG2RAD * 0.25f);
 }
 
-static float panini_scale(const vd_projector *p, float aspect)
-{
-    (void)aspect;
-    return panini_hfov_scale(p->hfov_deg);
-}
-
 static float panini_hfov_to_vfov(float hfov_deg, float aspect)
 {
     float y = panini_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
@@ -195,14 +191,11 @@ static float panini_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_PANINI);
 }
 
-static int panini_inverse(const vd_projector *p, const float ndc[2], float out[3])
+static int panini_inverse(float scale, const float ndc[2], float out[3])
 {
     out[0] = out[1] = out[2] = 0.0f;
-    float scale = p->scale[1];
-    if (!isfinite(ndc[0]) || !isfinite(ndc[1]) || !valid_scale(scale)) return 0;
-    float x = ndc[0] * scale;
-    float y = ndc[1] * scale;
-    if (!isfinite(x) || !isfinite(y)) return 0;
+    float x, y;
+    if (!scaled_ndc(scale, ndc, &x, &y)) return 0;
     float k = x * x * 0.25f;
     float s = 1.0f + k;
     float sum = s * s + y * y;
@@ -211,13 +204,12 @@ static int panini_inverse(const vd_projector *p, const float ndc[2], float out[3
     out[0] = x * inv;
     out[1] = y * inv;
     out[2] = (1.0f - k) * inv;
-    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+    return finite3(out);
 }
 
-static int panini_forward(const vd_projector *p, const float q[3], float out[2])
+static int panini_forward(float scale, const float q[3], float out[2])
 {
     out[0] = out[1] = 0.0f;
-    float scale = p->scale[1];
     if (!valid_scale(scale)) return VD_INVALID;
     float r = sqrtf(q[0] * q[0] + q[2] * q[2]);
     float den = r + q[2];
@@ -240,12 +232,6 @@ static float stereographic_hfov_scale(float hfov_deg)
     return tanf(h * VD_DEG2RAD * 0.25f);
 }
 
-static float stereographic_scale(const vd_projector *p, float aspect)
-{
-    (void)aspect;
-    return stereographic_hfov_scale(p->hfov_deg);
-}
-
 static float stereographic_hfov_to_vfov(float hfov_deg, float aspect)
 {
     float y = stereographic_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
@@ -264,14 +250,11 @@ static float stereographic_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_STEREOGRAPHIC);
 }
 
-static int stereographic_inverse(const vd_projector *p, const float ndc[2], float out[3])
+static int stereographic_inverse(float scale, const float ndc[2], float out[3])
 {
     out[0] = out[1] = out[2] = 0.0f;
-    float scale = p->scale[2];
-    if (!isfinite(ndc[0]) || !isfinite(ndc[1]) || !valid_scale(scale)) return 0;
-    float x = ndc[0] * scale;
-    float y = ndc[1] * scale;
-    if (!isfinite(x) || !isfinite(y)) return 0;
+    float x, y;
+    if (!scaled_ndc(scale, ndc, &x, &y)) return 0;
     float r2 = x * x + y * y;
     float denom = 1.0f + r2;
     if (!isfinite(r2) || !isfinite(denom) || denom <= 0.0f) return 0;
@@ -279,13 +262,12 @@ static int stereographic_inverse(const vd_projector *p, const float ndc[2], floa
     out[0] = 2.0f * x * inv;
     out[1] = 2.0f * y * inv;
     out[2] = (1.0f - r2) * inv;
-    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+    return finite3(out);
 }
 
-static int stereographic_forward(const vd_projector *p, const float q[3], float out[2])
+static int stereographic_forward(float scale, const float q[3], float out[2])
 {
     out[0] = out[1] = 0.0f;
-    float scale = p->scale[2];
     if (!valid_scale(scale)) return VD_INVALID;
     float den = 1.0f + q[2];
     if (!(den > VD_INTERNAL_EPS)) return VD_INVALID;
@@ -305,12 +287,6 @@ static float mercator_hfov_scale(float hfov_deg)
 {
     float h = fminf(sanitize_hfov(hfov_deg), VD_PROJ_MAX_HFOV_MERCATOR);
     return h * VD_DEG2RAD * 0.5f;
-}
-
-static float mercator_scale(const vd_projector *p, float aspect)
-{
-    (void)aspect;
-    return mercator_hfov_scale(p->hfov_deg);
 }
 
 static float mercator_hfov_to_vfov(float hfov_deg, float aspect)
@@ -334,14 +310,11 @@ static float mercator_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_MERCATOR);
 }
 
-static int mercator_inverse(const vd_projector *p, const float ndc[2], float out[3])
+static int mercator_inverse(float scale, const float ndc[2], float out[3])
 {
     out[0] = out[1] = out[2] = 0.0f;
-    float scale = p->scale[3];
-    if (!isfinite(ndc[0]) || !isfinite(ndc[1]) || !valid_scale(scale)) return 0;
-    float lon = ndc[0] * scale;
-    float merc_y = ndc[1] * scale;
-    if (!isfinite(lon) || !isfinite(merc_y)) return 0;
+    float lon, merc_y;
+    if (!scaled_ndc(scale, ndc, &lon, &merc_y)) return 0;
     float sh = sinhf(merc_y);
     float sum = 1.0f + sh * sh;
     if (!isfinite(sh) || !isfinite(sum) || sum <= 0.0f) return 0;
@@ -349,13 +322,12 @@ static int mercator_inverse(const vd_projector *p, const float ndc[2], float out
     out[0] = sinf(lon) * inv;
     out[1] = sh * inv;
     out[2] = cosf(lon) * inv;
-    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+    return finite3(out);
 }
 
-static int mercator_forward(const vd_projector *p, const float q[3], float out[2])
+static int mercator_forward(float scale, const float q[3], float out[2])
 {
     out[0] = out[1] = 0.0f;
-    float scale = p->scale[3];
     if (!valid_scale(scale)) return VD_INVALID;
     float r = sqrtf(q[0] * q[0] + q[2] * q[2]);
     if (!isfinite(r) || !(r > VD_INTERNAL_EPS)) return VD_INVALID;
@@ -377,12 +349,6 @@ static float equirectangular_hfov_scale(float hfov_deg)
     return h * VD_DEG2RAD * 0.5f;
 }
 
-static float equirectangular_scale(const vd_projector *p, float aspect)
-{
-    (void)aspect;
-    return equirectangular_hfov_scale(p->hfov_deg);
-}
-
 static float equirectangular_hfov_to_vfov(float hfov_deg, float aspect)
 {
     float y = equirectangular_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
@@ -400,26 +366,22 @@ static float equirectangular_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_EQUIRECTANGULAR);
 }
 
-static int equirectangular_inverse(const vd_projector *p, const float ndc[2], float out[3])
+static int equirectangular_inverse(float scale, const float ndc[2], float out[3])
 {
     out[0] = out[1] = out[2] = 0.0f;
-    float scale = p->scale[3];
-    if (!isfinite(ndc[0]) || !isfinite(ndc[1]) || !valid_scale(scale)) return 0;
-    float lon = ndc[0] * scale;
-    float lat = ndc[1] * scale;
-    if (!isfinite(lon) || !isfinite(lat)) return 0;
+    float lon, lat;
+    if (!scaled_ndc(scale, ndc, &lon, &lat)) return 0;
     if (fabsf(lon) > VD_PI || fabsf(lat) > VD_HALF_PI) return 0;
     float cl = cosf(lat);
     out[0] = sinf(lon) * cl;
     out[1] = sinf(lat);
     out[2] = cosf(lon) * cl;
-    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+    return finite3(out);
 }
 
-static int equirectangular_forward(const vd_projector *p, const float q[3], float out[2])
+static int equirectangular_forward(float scale, const float q[3], float out[2])
 {
     out[0] = out[1] = 0.0f;
-    float scale = p->scale[3];
     if (!valid_scale(scale)) return VD_INVALID;
     float r = sqrtf(q[0] * q[0] + q[2] * q[2]);
     if (!isfinite(r)) return VD_INVALID;
@@ -440,7 +402,7 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .info = { "rectilinear", VD_PROJ_MAX_HFOV_RECTILINEAR, 0.0f, 0u },
         .id = VD_RECTILINEAR,
         .scale_slot = 0u,
-        .scale = rectilinear_scale,
+        .hfov_scale = rectilinear_hfov_scale,
         .hfov_to_vfov = rectilinear_hfov_to_vfov,
         .vfov_to_hfov = rectilinear_vfov_to_hfov,
         .forward = rectilinear_forward,
@@ -450,7 +412,7 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .info = { "panini", VD_PROJ_MAX_HFOV_PANINI, 1.0f, VD_INFO_ANTIPODE },
         .id = VD_PANINI,
         .scale_slot = 1u,
-        .scale = panini_scale,
+        .hfov_scale = panini_hfov_scale,
         .hfov_to_vfov = panini_hfov_to_vfov,
         .vfov_to_hfov = panini_vfov_to_hfov,
         .forward = panini_forward,
@@ -461,7 +423,7 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
                   VD_INFO_ANTIPODE },
         .id = VD_STEREOGRAPHIC,
         .scale_slot = 2u,
-        .scale = stereographic_scale,
+        .hfov_scale = stereographic_hfov_scale,
         .hfov_to_vfov = stereographic_hfov_to_vfov,
         .vfov_to_hfov = stereographic_vfov_to_hfov,
         .forward = stereographic_forward,
@@ -472,7 +434,7 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
                   VD_INFO_POLES | VD_INFO_SEAM },
         .id = VD_MERCATOR,
         .scale_slot = 3u,
-        .scale = mercator_scale,
+        .hfov_scale = mercator_hfov_scale,
         .hfov_to_vfov = mercator_hfov_to_vfov,
         .vfov_to_hfov = mercator_vfov_to_hfov,
         .forward = mercator_forward,
@@ -483,7 +445,7 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
                   VD_INFO_POLES | VD_INFO_SEAM },
         .id = VD_EQUIRECTANGULAR,
         .scale_slot = 3u,
-        .scale = equirectangular_scale,
+        .hfov_scale = equirectangular_hfov_scale,
         .hfov_to_vfov = equirectangular_hfov_to_vfov,
         .vfov_to_hfov = equirectangular_vfov_to_hfov,
         .forward = equirectangular_forward,
@@ -510,15 +472,7 @@ const vd_projection_info *vd_projection_info_get(vd_projection projection)
 
 float vd_projection_scale(vd_projection projection, float hfov_deg)
 {
-    const vd_projection_ops *ops = ops_or_rectilinear(projection);
-    vd_projector scratch;
-    scratch.projection_a = VD_RECTILINEAR;
-    scratch.projection_b = VD_RECTILINEAR;
-    scratch.blend = 0.0f;
-    scratch.hfov_deg = sanitize_hfov(hfov_deg);
-    scratch.aspect = 1.0f;
-    scratch.scale[0] = scratch.scale[1] = scratch.scale[2] = scratch.scale[3] = 1.0f;
-    return ops->scale(&scratch, 1.0f);
+    return ops_or_rectilinear(projection)->hfov_scale(hfov_deg);
 }
 
 float vd_projection_hfov_to_vfov(
@@ -557,7 +511,7 @@ float vd_vfov_to_hfov(float vfov_deg, float aspect)
                   VD_MIN_HFOV_DEG, VD_INTERNAL_FOV_COMPAT_MAX_DEG);
 }
 
-static vd_projector make_projector(
+vd_projector vd_projector_create(
     vd_projection projection_a,
     vd_projection projection_b,
     float blend,
@@ -588,19 +542,9 @@ static vd_projector make_projector(
     projector.scale[3] = 1.0f;
     for (int i = 0; i < VD_PROJ_COUNT; i++) {
         const vd_projection_ops *ops = &projection_ops[i];
-        projector.scale[ops->scale_slot] = ops->scale(&projector, projector.aspect);
+        projector.scale[ops->scale_slot] = ops->hfov_scale(projector.hfov_deg);
     }
     return projector;
-}
-
-vd_projector vd_projector_create(
-    vd_projection projection_a,
-    vd_projection projection_b,
-    float blend,
-    float hfov_deg,
-    float aspect)
-{
-    return make_projector(projection_a, projection_b, blend, hfov_deg, aspect);
 }
 
 /* Smoothstep easing; zero slope at segment ends keeps auto transitions smooth. */
@@ -614,21 +558,21 @@ vd_projector vd_projector_auto(float hfov_deg, float aspect)
 {
     float hfov = sanitize_hfov(hfov_deg);
     if (hfov < VD_AUTO_RECTILINEAR_MAX_HFOV) {
-        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, hfov, aspect);
+        return vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, hfov, aspect);
     }
     if (hfov < VD_AUTO_PANINI_MAX_HFOV) {
         float t = (hfov - VD_AUTO_RECTILINEAR_MAX_HFOV) /
             (VD_AUTO_PANINI_MAX_HFOV - VD_AUTO_RECTILINEAR_MAX_HFOV);
-        return make_projector(VD_RECTILINEAR, VD_PANINI, auto_blend_weight(t),
-                              hfov, aspect);
+        return vd_projector_create(VD_RECTILINEAR, VD_PANINI, auto_blend_weight(t),
+                                   hfov, aspect);
     }
     if (hfov < VD_AUTO_MERCATOR_MAX_HFOV) {
         float t = (hfov - VD_AUTO_PANINI_MAX_HFOV) /
             (VD_AUTO_MERCATOR_MAX_HFOV - VD_AUTO_PANINI_MAX_HFOV);
-        return make_projector(VD_PANINI, VD_MERCATOR, auto_blend_weight(t),
-                              hfov, aspect);
+        return vd_projector_create(VD_PANINI, VD_MERCATOR, auto_blend_weight(t),
+                                   hfov, aspect);
     }
-    return make_projector(VD_MERCATOR, VD_MERCATOR, 0.0f, hfov, aspect);
+    return vd_projector_create(VD_MERCATOR, VD_MERCATOR, 0.0f, hfov, aspect);
 }
 
 vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
@@ -639,7 +583,7 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
     case VD_LENS_AUTO:
         return vd_projector_auto(lens->fov_deg, aspect);
     case VD_LENS_MANUAL:
-        return make_projector(
+        return vd_projector_create(
             lens->projection_a,
             lens->projection_b,
             lens->blend,
@@ -647,8 +591,8 @@ vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
             aspect);
     case VD_LENS_OFF:
     default:
-        return make_projector(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f,
-                              lens->fov_deg, aspect);
+        return vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f,
+                                   lens->fov_deg, aspect);
     }
 }
 
@@ -689,7 +633,7 @@ static int projector_is_valid(const vd_projector *projector)
     }
     for (int i = 0; i < VD_PROJ_COUNT; i++) {
         const vd_projection_ops *ops = &projection_ops[i];
-        float expected = ops->scale(projector, projector->aspect);
+        float expected = ops->hfov_scale(projector->hfov_deg);
         float actual = projector->scale[ops->scale_slot];
         if (!scale_matches(actual, expected)) return 0;
     }
@@ -706,14 +650,7 @@ int vd_projector_uniforms(
     vd_projection_uniforms *out)
 {
     if (out == NULL) return 0;
-    vd_projection_uniforms zero;
-    zero.aspect = 0.0f;
-    zero.scale[0] = zero.scale[1] = zero.scale[2] = zero.scale[3] = 0.0f;
-    zero.projection_a = 0;
-    zero.projection_b = 0;
-    zero.blend = 0.0f;
-    zero.hfov_deg = 0.0f;
-    *out = zero;
+    *out = (vd_projection_uniforms){ 0 };
     if (!projector_is_valid(projector)) return 0;
 
     out->aspect = projector->aspect;
@@ -735,8 +672,7 @@ float vd_projector_curvature(const vd_projector *projector)
         ops_for(projector->projection_a)->info.curvature;
     float curvature_b =
         ops_for(projector->projection_b)->info.curvature;
-    if (projector->blend <= 0.0f ||
-        projector->projection_a == projector->projection_b) {
+    if (projector->blend <= 0.0f) {
         return curvature_a;
     }
     if (projector->blend >= 1.0f) return curvature_b;
@@ -756,7 +692,7 @@ static int inverse_component(
     const vd_projection_ops *ops = ops_for(projection);
     if (ops == NULL) return 0;
     float ndc[2] = { cx, cy };
-    return ops->inverse(projector, ndc, out);
+    return ops->inverse(projector->scale[ops->scale_slot], ndc, out);
 }
 
 /* Resolve one projection or an unnormalized convex blend of both; returns 0
@@ -791,7 +727,7 @@ static int mix_ray_fwd(
     for (int i = 0; i < 3; i++) {
         out[i] = ra[i] + (rb[i] - ra[i]) * blend;
     }
-    if (!isfinite(out[0]) || !isfinite(out[1]) || !isfinite(out[2])) {
+    if (!finite3(out)) {
         out[0] = out[1] = out[2] = 0.0f;
         return 0;
     }
@@ -815,21 +751,21 @@ vd_status vd_screen_to_ray(
 
     float ray[3];
     if (!mix_ray_fwd(projector, cx, cy, ray)) return VD_INVALID;
-    if (!isfinite(ray[0]) || !isfinite(ray[1]) || !isfinite(ray[2])) {
-        return VD_INVALID;
-    }
+    if (!finite3(ray)) return VD_INVALID;
 
     float len = sqrtf(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
     if (!isfinite(len) || len < VD_INTERNAL_EPS) return VD_INVALID;
 
-    float nx = ray[0] / len;
-    float ny = ray[1] / len;
-    float nz = -ray[2] / len;
-    if (!isfinite(nx) || !isfinite(ny) || !isfinite(nz)) return VD_INVALID;
+    float normalized[3] = {
+        ray[0] / len,
+        ray[1] / len,
+        -ray[2] / len,
+    };
+    if (!finite3(normalized)) return VD_INVALID;
 
-    out_xyz[0] = nx;
-    out_xyz[1] = ny;
-    out_xyz[2] = nz;
+    out_xyz[0] = normalized[0];
+    out_xyz[1] = normalized[1];
+    out_xyz[2] = normalized[2];
     return VD_OK;
 }
 
@@ -852,7 +788,7 @@ static vd_status forward_component(
     float q[3];
     if (!normalize3(p, q)) return VD_INVALID;
     float out[2] = { 0.0f, 0.0f };
-    int status = ops->forward(projector, q, out);
+    int status = ops->forward(projector->scale[ops->scale_slot], q, out);
     if (status != VD_OK) {
         out[0] = out[1] = 0.0f;
     }
@@ -995,9 +931,8 @@ vd_status vd_project_direction(
         out_ndc_x == NULL || out_ndc_y == NULL) {
         return VD_INVALID;
     }
-    if (!isfinite(x) || !isfinite(y) || !isfinite(z)) return VD_INVALID;
-
     float p[3] = { x, y, -z };
+    if (!finite3(p)) return VD_INVALID;
     float cx, cy;
     vd_status status = forward_selected(projector, p, &cx, &cy);
     if (status != VD_OK) return status;
@@ -1041,18 +976,19 @@ vd_status vd_project_clip(
 
     float far_plus_near = far_plane + near_plane;
     float far_minus_near = far_plane - near_plane;
-    float clip_x = ndc_x * depth;
-    float clip_y = ndc_y * depth;
-    float clip_z = depth * (far_plus_near / far_minus_near) -
-        (2.0f * far_plane * near_plane) / far_minus_near;
-    if (!isfinite(clip_x) || !isfinite(clip_y) ||
-        !isfinite(clip_z) || !isfinite(depth)) {
+    float clip_xyz[3] = {
+        ndc_x * depth,
+        ndc_y * depth,
+        depth * (far_plus_near / far_minus_near) -
+            (2.0f * far_plane * near_plane) / far_minus_near,
+    };
+    if (!finite3(clip_xyz) || !isfinite(depth)) {
         return VD_INVALID;
     }
 
-    out_clip_xyzw[0] = clip_x;
-    out_clip_xyzw[1] = clip_y;
-    out_clip_xyzw[2] = clip_z;
+    out_clip_xyzw[0] = clip_xyz[0];
+    out_clip_xyzw[1] = clip_xyz[1];
+    out_clip_xyzw[2] = clip_xyz[2];
     out_clip_xyzw[3] = depth;
     return VD_OK;
 }

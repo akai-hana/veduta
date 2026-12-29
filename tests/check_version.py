@@ -13,7 +13,7 @@ def read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
-def main() -> int:
+def header_version() -> str:
     header = read("include/veduta.h")
     components = []
     for part in ("MAJOR", "MINOR", "PATCH"):
@@ -21,10 +21,17 @@ def main() -> int:
             rf"^\s*#define\s+VD_VERSION_{part}\s+(\d+)\s*$", header, re.M
         )
         if match is None:
-            print(f"version check failed: missing VD_VERSION_{part}", file=sys.stderr)
-            return 1
+            raise ValueError(f"missing VD_VERSION_{part}")
         components.append(match.group(1))
-    version = ".".join(components)
+    return ".".join(components)
+
+
+def main() -> int:
+    try:
+        version = header_version()
+    except ValueError as exc:
+        print(f"version check failed: {exc}", file=sys.stderr)
+        return 1
 
     checks = {
         "CMakeLists.txt": (
