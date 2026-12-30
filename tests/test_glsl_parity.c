@@ -207,9 +207,21 @@ static GLuint make_program(void)
         "    } else if (uMode == 1) {\n"
         "        vec2 ndc = vd_forward_ndc(uDir, u);\n"
         "        fragColor = vec4(ndc, 0.0, 0.0);\n"
+        "    } else if (uMode == 2) {\n"
+        "        fragColor = vd_direct_clip(uViewPos, u, uNear, uFar);\n"
+        "    } else if (uMode == 3) {\n"
+        "        vec3 ray;\n"
+        "        bool ok = vd_screen_to_ray_checked(uNdc, u, ray);\n"
+        "        fragColor = vec4(ok ? ray : vec3(0.0), 0.0);\n"
+        "    } else if (uMode == 4) {\n"
+        "        vec2 ndc;\n"
+        "        bool ok = vd_forward_ndc_checked(uDir, u, ndc);\n"
+        "        fragColor = vec4(ok ? ndc : vec2(0.0), 0.0, 0.0);\n"
         "    } else {\n"
-        "        fragColor = vd_direct_clip(\n"
-        "            uViewPos, u, uNear, uFar);\n"
+        "        vec4 clip;\n"
+        "        bool ok = vd_direct_clip_checked(\n"
+        "            uViewPos, u, uNear, uFar, clip);\n"
+        "        fragColor = ok ? clip : vec4(0.0);\n"
         "    }\n"
         "}\n";
 
@@ -276,6 +288,7 @@ typedef struct Renderer {
     GLint hfov;
     GLint near_plane;
     GLint far_plane;
+    int checked;
 } Renderer;
 
 static int renderer_init(Renderer *r)
@@ -380,12 +393,16 @@ static void check_inverse(const Renderer *r, const vd_projector *p,
                           float ndc_x, float ndc_y, const char *label)
 {
     float expected_ray[3];
-    vd_screen_to_ray(p, ndc_x, ndc_y, expected_ray);
+    if (r->checked) {
+        vd_screen_to_ray_checked(p, ndc_x, ndc_y, expected_ray);
+    } else {
+        vd_screen_to_ray(p, ndc_x, ndc_y, expected_ray);
+    }
     float expected[4] = {
         expected_ray[0], expected_ray[1], expected_ray[2], 0.0f
     };
 
-    glUniform1i(r->mode, 0);
+    glUniform1i(r->mode, r->checked ? 3 : 0);
     glUniform2f(r->ndc, ndc_x, ndc_y);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     float actual[4];
@@ -397,10 +414,14 @@ static void check_forward(const Renderer *r, const vd_projector *p,
                           const float dir[3], const char *label)
 {
     float out_x = 0.0f, out_y = 0.0f;
-    vd_project_direction(p, dir[0], dir[1], dir[2], &out_x, &out_y);
+    if (r->checked) {
+        vd_project_direction_checked(p, dir[0], dir[1], dir[2], &out_x, &out_y);
+    } else {
+        vd_project_direction(p, dir[0], dir[1], dir[2], &out_x, &out_y);
+    }
     float expected[4] = { out_x, out_y, 0.0f, 0.0f };
 
-    glUniform1i(r->mode, 1);
+    glUniform1i(r->mode, r->checked ? 4 : 1);
     glUniform3f(r->dir, dir[0], dir[1], dir[2]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     float actual[4];
@@ -413,10 +434,15 @@ static void check_clip(const Renderer *r, const vd_projector *p,
                        const char *label)
 {
     float expected[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    vd_project_clip(p, pos[0], pos[1], pos[2],
-                    near_plane, far_plane, expected);
+    if (r->checked) {
+        vd_project_clip_checked(p, pos[0], pos[1], pos[2],
+                                near_plane, far_plane, expected);
+    } else {
+        vd_project_clip(p, pos[0], pos[1], pos[2],
+                        near_plane, far_plane, expected);
+    }
 
-    glUniform1i(r->mode, 2);
+    glUniform1i(r->mode, r->checked ? 5 : 2);
     glUniform3f(r->view_pos, pos[0], pos[1], pos[2]);
     glUniform1f(r->near_plane, near_plane);
     glUniform1f(r->far_plane, far_plane);
@@ -594,11 +620,15 @@ int main(void)
             lens_cases[i].a, lens_cases[i].b, lens_cases[i].blend,
             lens_cases[i].hfov, lens_cases[i].aspect);
         renderer_upload_lens(&renderer, &p);
+        renderer.checked = 0;
+        run_cases(&renderer, &p, lens_cases[i].name);
+        renderer.checked = 1;
         run_cases(&renderer, &p, lens_cases[i].name);
     }
 
     /* Malformed values that GLSL receives directly must produce the same
-     * zero sentinels as the C validation. */
+     * zero sentinels as the checked C validation. */
+    renderer.checked = 1;
     vd_projector bad = vd_projector_create(
         VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
     bad.blend = -0.5f;

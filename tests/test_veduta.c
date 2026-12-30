@@ -469,15 +469,15 @@ static void expect_malformed_projector(vd_projector p)
 {
     CHECK(vd_projector_validate(&p) == VD_INVALID);
     float ray[3] = { 1.0f, 2.0f, 3.0f };
-    CHECK(vd_screen_to_ray(&p, 0.0f, 0.0f, ray) == VD_INVALID);
+    CHECK(vd_screen_to_ray_checked(&p, 0.0f, 0.0f, ray) == VD_INVALID);
     CHECK_ZERO3(ray);
 
     float x = 9.0f, y = 9.0f;
-    CHECK(vd_project_direction(&p, 0.0f, 0.0f, -1.0f, &x, &y) == VD_INVALID);
+    CHECK(vd_project_direction_checked(&p, 0.0f, 0.0f, -1.0f, &x, &y) == VD_INVALID);
     CHECK_ZERO2(x, y);
 
     float clip[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
-    CHECK(vd_project_clip(&p, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, clip) == VD_INVALID);
+    CHECK(vd_project_clip_checked(&p, 0.0f, 0.0f, -1.0f, 0.1f, 100.0f, clip) == VD_INVALID);
     CHECK_ZERO4(clip);
 
     vd_projection_uniforms u = {

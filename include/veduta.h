@@ -12,8 +12,15 @@
  *
  * Constructors sanitize inputs (see vd_projector_init/create/auto/reconfigure).
  * Fields of vd_projector are read-only by contract: API callers must not edit
- * them by hand. All mapping and support entry points run the same validation
- * as vd_projector_validate and reject inconsistent state with VD_INVALID.
+ * them by hand.
+ *
+ * Mapping entry points without a _checked suffix are the trusted fast path:
+ * they assume a projector produced by a constructor (or already validated) and
+ * omit structural revalidation. The _checked variants validate the projector
+ * like vd_projector_validate before mapping and are intended for projectors
+ * deserialized, loaded from disk/network, or otherwise potentially corrupted.
+ * Both paths still reject invalid inputs and mathematical domain failures with
+ * VD_INVALID; all paths are memory-safe for arbitrary projector bytes.
  */
 
 #ifndef VEDUTA_H
@@ -193,8 +200,8 @@ VD_API int vd_projector_uniforms(
 /* Blend-weighted curvature hint; returns 0 for NULL or invalid projectors. */
 VD_API float vd_projector_curvature(const vd_projector *projector);
 
-/* Display NDC -> unit camera-local ray (forward -z). Returns VD_OK or
- * VD_INVALID (including NULL/bad projector or domain failure). Zeroes out on
+/* Display NDC -> unit camera-local ray (forward -z), trusted fast path.
+ * Returns VD_OK or VD_INVALID (NULL/domain/math failure). Zeroes out on
  * failure; out may not alias inputs. */
 VD_API vd_status vd_screen_to_ray(
     const vd_projector *projector,
@@ -202,9 +209,16 @@ VD_API vd_status vd_screen_to_ray(
     float ndc_y,
     float out_xyz[3]);
 
-/* Camera-local direction -> display NDC; magnitude is ignored. Pure
- * rectilinear directions at/behind the camera return VD_BEHIND; full-sphere
- * projections may map behind directions finitely. Invalid input/projector,
+/* Checked variant of vd_screen_to_ray; validates projector structurally first. */
+VD_API vd_status vd_screen_to_ray_checked(
+    const vd_projector *projector,
+    float ndc_x,
+    float ndc_y,
+    float out_xyz[3]);
+
+/* Camera-local direction -> display NDC; magnitude is ignored. Trusted fast
+ * path. Pure rectilinear directions at/behind the camera return VD_BEHIND;
+ * full-sphere projections may map behind directions finitely. Invalid input,
  * nonlinear singularities/seams, and failed blends return VD_INVALID. On any
  * non-OK status both outputs are zeroed; outputs may not alias inputs. */
 VD_API vd_status vd_project_direction(
@@ -215,12 +229,32 @@ VD_API vd_status vd_project_direction(
     float *out_ndc_x,
     float *out_ndc_y);
 
-/* Camera-local view position -> OpenGL clip space. Requires finite near > 0
- * and far > near (else VD_INVALID). Prominent depth rule: -view_z <= 0 returns
- * VD_BEHIND even for full-sphere projections that can map the direction
- * finitely. Depth is standard OpenGL clip-space depth. On any non-OK status all
- * four outputs are zeroed; outputs may not alias inputs or each other. */
+/* Checked variant of vd_project_direction; validates projector first. */
+VD_API vd_status vd_project_direction_checked(
+    const vd_projector *projector,
+    float x,
+    float y,
+    float z,
+    float *out_ndc_x,
+    float *out_ndc_y);
+
+/* Camera-local view position -> OpenGL clip space; trusted fast path.
+ * Requires finite near > 0 and far > near (else VD_INVALID). Prominent depth
+ * rule: -view_z <= 0 returns VD_BEHIND even for full-sphere projections that
+ * can map the direction finitely. Depth is standard OpenGL clip-space depth.
+ * On any non-OK status all four outputs are zeroed; outputs may not alias
+ * inputs or each other. */
 VD_API vd_status vd_project_clip(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    float out_clip_xyzw[4]);
+
+/* Checked variant of vd_project_clip; validates projector first. */
+VD_API vd_status vd_project_clip_checked(
     const vd_projector *projector,
     float view_x,
     float view_y,
@@ -262,12 +296,15 @@ VD_API int vd_projector_direct_mapping_supported(const vd_projector *projector);
  *                       float near_plane, float far_plane);
  *
  * u is built from vd_projection_uniforms (scale -> vec4, projection_a/b).
- * Both snippets validate hfov, aspect, scales, projections, blend, and
- * near/far with the same limits as C (including scale/hfov consistency).
+ * The plain functions are trusted fast paths: they skip uniform-structure
+ * validation and only reject bad inputs/domains. The *_checked variants
+ * validate hfov, aspect, scales, projections, blend, and near/far with the
+ * same limits as C (including scale/hfov consistency) before mapping.
  * Failure sentinels are vec3(0)/vec2(0)/vec4(0). vec3(0) is never a valid unit
  * ray; vec2(0) is both a valid optical-axis result and the failure sentinel;
- * use the *_checked variants when the axis/failure distinction matters, or test
- * all(equal(clip, vec4(0))) / clip.w <= 0 and discard/degenerate.
+ * use the *_checked variants when the axis/failure distinction or untrusted
+ * snapshot protection matters, or test all(equal(clip, vec4(0))) / clip.w <= 0
+ * and discard/degenerate.
  * Snippets contain no uniform declarations. They return NULL when Veduta is
  * built without GLSL (VEDUTA_ENABLE_GLSL=OFF).
  */

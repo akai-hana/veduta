@@ -39,9 +39,15 @@
 .Ft vd_status
 .Fn vd_screen_to_ray "const vd_projector *projector" "float ndc_x" "float ndc_y" "float out_xyz[3]"
 .Ft vd_status
+.Fn vd_screen_to_ray_checked "const vd_projector *projector" "float ndc_x" "float ndc_y" "float out_xyz[3]"
+.Ft vd_status
 .Fn vd_project_direction "const vd_projector *projector" "float x" "float y" "float z" "float *out_ndc_x" "float *out_ndc_y"
 .Ft vd_status
+.Fn vd_project_direction_checked "const vd_projector *projector" "float x" "float y" "float z" "float *out_ndc_x" "float *out_ndc_y"
+.Ft vd_status
 .Fn vd_project_clip "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "float out_clip_xyzw[4]"
+.Ft vd_status
+.Fn vd_project_clip_checked "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "float out_clip_xyzw[4]"
 .Pp
 .Ft vd_direct_support
 .Fn vd_projector_direct_support "const vd_projector *projector"
@@ -448,9 +454,10 @@ and every scale equal to its recomputed value within the validation
 tolerance documented under CONSTANTS AND FIXED LIMITS.
 Otherwise it returns
 .Dv VD_INVALID .
-All mapping, snapshot, curvature, and direct-support entry points use this
-same validation rule; a manually edited projector with drifted derived state
-is rejected consistently.
+The checked mapping entry points, snapshot, curvature, and direct-support
+entry points use this same validation rule.
+Plain mapping functions omit it on the trusted fast path; all paths remain
+memory-safe for arbitrary projector bytes.
 .Pp
 .Fn vd_projector_reconfigure
 atomically replaces
@@ -603,7 +610,8 @@ degrees, and sanitize aspect like the constructors.
 Prefer the projection-aware helpers for new code.
 .Sh MAPPING
 .Fn vd_screen_to_ray
-validates the projector and finite display NDC, converts display
+is the trusted fast path: it assumes the projector was built by a constructor
+or already validated, checks finite display NDC, converts display
 .Em y
 to arc coordinate
 .Em cy = ndc_y/aspect ,
@@ -616,16 +624,21 @@ It returns only
 .Dv VD_OK
 or
 .Dv VD_INVALID .
-Malformed projectors, non-finite NDC, domain/seam/pole/overflow failures,
-degenerate rays, and failed blended inverses return
+Non-finite NDC, domain/seam/pole/overflow failures, degenerate rays, and
+failed blended inverses return
 .Dv VD_INVALID
 with all three ray components zeroed.
+.Fn vd_screen_to_ray_checked
+behaves identically after first rejecting malformed projectors with the same
+rule as
+.Fn vd_projector_validate .
 A successful ray is a unit camera-local vector pointing through the display
 sample, with forward along
 .Em -z .
 .Pp
 .Fn vd_project_direction
-validates the projector and finite direction, normalizes the direction by its
+is the trusted fast path: it assumes a valid projector, checks finite
+direction, normalizes the direction by its
 maximum component before length normalization (preserving magnitude
 invariance), converts camera-local
 .Em z
@@ -643,10 +656,12 @@ Both NDC outputs are finite.
 A pure rectilinear direction at or behind the camera.
 Both outputs are zeroed.
 .It Dv VD_INVALID
-Bad input or projector, zero direction, pure nonlinear singularity/seam/pole,
-overflow, or a failed blended Newton solve.
+Bad input, zero direction, pure nonlinear singularity/seam/pole, overflow,
+or a failed blended Newton solve.
 Both outputs are zeroed.
 .El
+.Fn vd_project_direction_checked
+performs the same mapping after validating the projector first.
 .Pp
 Full-sphere projections may map a direction with negative camera-local
 .Em z
@@ -655,7 +670,8 @@ finitely through
 that is a property of the projection, not of clip-space rasterization.
 .Pp
 .Fn vd_project_clip
-requires a valid projector, finite view position, and finite planes with
+is the trusted fast path: it assumes a valid projector, requires finite view
+position, and finite planes with
 .Em near_plane > 0
 and
 .Em far_plane > near_plane ;
@@ -678,6 +694,8 @@ is standard OpenGL clip-space depth.
 On any non-OK status all four outputs are zeroed.
 The x/y mapping of nonlinear projections is not projective across a triangle;
 tessellate geometry finely, while depth remains standard.
+.Fn vd_project_clip_checked
+validates the projector once before applying the same clip mapping.
 .Sh BLENDING
 Blending is defined in one canonical form shared by C and GLSL.
 A canonical projector has
@@ -912,22 +930,22 @@ is zeroed when non-NULL.
 Returns a nonnegative curvature hint, or 0 for
 .Dv NULL Ns / Ns invalid
 projectors.
-.It Fn vd_screen_to_ray
-Returns
+.It Fn vd_screen_to_ray , Fn vd_screen_to_ray_checked
+Return
 .Dv VD_OK
 or
 .Dv VD_INVALID
 only; every non-OK return zeroes all three ray outputs.
-.It Fn vd_project_direction
-Returns
+.It Fn vd_project_direction , Fn vd_project_direction_checked
+Return
 .Dv VD_OK ,
 .Dv VD_BEHIND ,
 or
 .Dv VD_INVALID ;
 every non-OK return zeroes both NDC outputs, including
 .Dv VD_BEHIND .
-.It Fn vd_project_clip
-Returns
+.It Fn vd_project_clip , Fn vd_project_clip_checked
+Return
 .Dv VD_OK ,
 .Dv VD_BEHIND ,
 or

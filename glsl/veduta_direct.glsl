@@ -92,9 +92,9 @@ bool vd_fblend(vec3 p, vdProjectorUniforms u, out vec2 c) {
     return true;
 }
 
+// Trusted fast-path forward core: assumes u came from a valid projector.
 bool vd_fwd(vec3 p, vdProjectorUniforms u, out vec2 c) {
     c = vec2(0.0);
-    if (!vd_uniforms_ok(u)) return false;
     if (u.blend <= 0.0 || u.projection_a == u.projection_b)
         return vd_fcomp(p, u.projection_a,
             vd_projection_scale_for(u.projection_a, u.scale), c);
@@ -104,9 +104,9 @@ bool vd_fwd(vec3 p, vdProjectorUniforms u, out vec2 c) {
     return vd_fblend(p, u, c);
 }
 
-bool vd_forward_ndc_checked(vec3 dir, vdProjectorUniforms u, out vec2 ndc) {
+bool vd_forward_ndc_fast(vec3 dir, vdProjectorUniforms u, out vec2 ndc) {
     ndc = vec2(0.0);
-    if (!vd_uniforms_ok(u) || !vd_finite3(dir)) return false;
+    if (!vd_finite3(dir)) return false;
     vec2 c;
     if (!vd_fwd(vec3(dir.x, dir.y, -dir.z), u, c)) return false;
     vec2 out_ndc = vec2(c.x, c.y * u.aspect);
@@ -115,15 +115,21 @@ bool vd_forward_ndc_checked(vec3 dir, vdProjectorUniforms u, out vec2 ndc) {
     return true;
 }
 
+bool vd_forward_ndc_checked(vec3 dir, vdProjectorUniforms u, out vec2 ndc) {
+    ndc = vec2(0.0);
+    if (!vd_uniforms_ok(u)) return false;
+    return vd_forward_ndc_fast(dir, u, ndc);
+}
+
 // Failure returns vec2(0), which is also the valid optical-axis result; use
 // vd_forward_ndc_checked when that distinction matters.
 vec2 vd_forward_ndc(vec3 dir, vdProjectorUniforms u) {
     vec2 ndc;
-    if (!vd_forward_ndc_checked(dir, u, ndc)) return vec2(0.0);
+    if (!vd_forward_ndc_fast(dir, u, ndc)) return vec2(0.0);
     return ndc;
 }
 
-bool vd_direct_clip_checked(
+bool vd_direct_clip_fast(
     vec3 view_pos,
     vdProjectorUniforms u,
     float near_plane,
@@ -131,7 +137,7 @@ bool vd_direct_clip_checked(
     out vec4 clip)
 {
     clip = vec4(0.0);
-    if (!vd_uniforms_ok(u) || !vd_finite3(view_pos) ||
+    if (!vd_finite3(view_pos) ||
         !vd_finite(near_plane) || !vd_finite(far_plane) ||
         !(near_plane > 0.0) || !(far_plane > near_plane)) return false;
     float depth = -view_pos.z;
@@ -147,6 +153,18 @@ bool vd_direct_clip_checked(
     return true;
 }
 
+bool vd_direct_clip_checked(
+    vec3 view_pos,
+    vdProjectorUniforms u,
+    float near_plane,
+    float far_plane,
+    out vec4 clip)
+{
+    clip = vec4(0.0);
+    if (!vd_uniforms_ok(u)) return false;
+    return vd_direct_clip_fast(view_pos, u, near_plane, far_plane, clip);
+}
+
 // Failure returns vec4(0); test all(equal(clip, vec4(0))) or clip.w <= 0.
 vec4 vd_direct_clip(
     vec3 view_pos,
@@ -155,7 +173,7 @@ vec4 vd_direct_clip(
     float far_plane)
 {
     vec4 clip;
-    if (!vd_direct_clip_checked(view_pos, u, near_plane, far_plane, clip))
+    if (!vd_direct_clip_fast(view_pos, u, near_plane, far_plane, clip))
         return vec4(0.0);
     return clip;
 }

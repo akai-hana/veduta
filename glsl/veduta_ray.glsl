@@ -135,10 +135,9 @@ bool vd_inverse_unorm(vec2 c, vdProjectorUniforms u, out vec3 r) {
     return true;
 }
 
-// Display NDC -> unit camera-local ray (forward is -z).
-bool vd_screen_to_ray_checked(vec2 ndc, vdProjectorUniforms u, out vec3 ray) {
+// Trusted fast-path core: assumes u came from a valid projector/snapshot.
+bool vd_screen_to_ray_fast(vec2 ndc, vdProjectorUniforms u, out vec3 ray) {
     ray = vec3(0.0);
-    if (!vd_uniforms_ok(u)) return false;
     if (!vd_finite(ndc.x) || !vd_finite(ndc.y)) return false;
     float cy = ndc.y / u.aspect;
     if (!vd_finite(cy)) return false;
@@ -152,9 +151,17 @@ bool vd_screen_to_ray_checked(vec2 ndc, vdProjectorUniforms u, out vec3 ray) {
     return true;
 }
 
+// Checked path validates the snapshot before mapping.
+bool vd_screen_to_ray_checked(vec2 ndc, vdProjectorUniforms u, out vec3 ray) {
+    ray = vec3(0.0);
+    if (!vd_uniforms_ok(u)) return false;
+    return vd_screen_to_ray_fast(ndc, u, ray);
+}
+
+// Display NDC -> unit camera-local ray (forward is -z); trusted fast path.
 // Failure returns vec3(0); valid rays are unit length so zero is unambiguous.
 vec3 vd_screen_to_ray(vec2 ndc, vdProjectorUniforms u) {
     vec3 ray;
-    if (!vd_screen_to_ray_checked(ndc, u, ray)) return vec3(0.0);
+    if (!vd_screen_to_ray_fast(ndc, u, ray)) return vec3(0.0);
     return ray;
 }

@@ -734,15 +734,14 @@ static int mix_ray_fwd(
     return 1;
 }
 
-vd_status vd_screen_to_ray(
+static vd_status screen_to_ray_impl(
     const vd_projector *projector,
     float ndc_x,
     float ndc_y,
     float out_xyz[3])
 {
-    if (out_xyz == NULL) return VD_INVALID;
     out_xyz[0] = out_xyz[1] = out_xyz[2] = 0.0f;
-    if (!projector_is_valid(projector)) return VD_INVALID;
+    if (projector == NULL) return VD_INVALID;
     if (!isfinite(ndc_x) || !isfinite(ndc_y)) return VD_INVALID;
 
     float cx = ndc_x;
@@ -767,6 +766,30 @@ vd_status vd_screen_to_ray(
     out_xyz[1] = normalized[1];
     out_xyz[2] = normalized[2];
     return VD_OK;
+}
+
+vd_status vd_screen_to_ray(
+    const vd_projector *projector,
+    float ndc_x,
+    float ndc_y,
+    float out_xyz[3])
+{
+    if (out_xyz == NULL) return VD_INVALID;
+    return screen_to_ray_impl(projector, ndc_x, ndc_y, out_xyz);
+}
+
+vd_status vd_screen_to_ray_checked(
+    const vd_projector *projector,
+    float ndc_x,
+    float ndc_y,
+    float out_xyz[3])
+{
+    if (out_xyz == NULL) return VD_INVALID;
+    if (!projector_is_valid(projector)) {
+        out_xyz[0] = out_xyz[1] = out_xyz[2] = 0.0f;
+        return VD_INVALID;
+    }
+    return screen_to_ray_impl(projector, ndc_x, ndc_y, out_xyz);
 }
 
 /* Forward mapping for one projection: forward-positive input (x right, y up,
@@ -917,7 +940,7 @@ static vd_status forward_selected(
     return forward_blend(projector, p, out_cx, out_cy);
 }
 
-vd_status vd_project_direction(
+static vd_status project_direction_impl(
     const vd_projector *projector,
     float x,
     float y,
@@ -927,8 +950,7 @@ vd_status vd_project_direction(
 {
     if (out_ndc_x != NULL) *out_ndc_x = 0.0f;
     if (out_ndc_y != NULL) *out_ndc_y = 0.0f;
-    if (!projector_is_valid(projector) ||
-        out_ndc_x == NULL || out_ndc_y == NULL) {
+    if (projector == NULL || out_ndc_x == NULL || out_ndc_y == NULL) {
         return VD_INVALID;
     }
     float p[3] = { x, y, -z };
@@ -946,7 +968,34 @@ vd_status vd_project_direction(
     return VD_OK;
 }
 
-vd_status vd_project_clip(
+vd_status vd_project_direction(
+    const vd_projector *projector,
+    float x,
+    float y,
+    float z,
+    float *out_ndc_x,
+    float *out_ndc_y)
+{
+    return project_direction_impl(projector, x, y, z, out_ndc_x, out_ndc_y);
+}
+
+vd_status vd_project_direction_checked(
+    const vd_projector *projector,
+    float x,
+    float y,
+    float z,
+    float *out_ndc_x,
+    float *out_ndc_y)
+{
+    if (!projector_is_valid(projector)) {
+        if (out_ndc_x != NULL) *out_ndc_x = 0.0f;
+        if (out_ndc_y != NULL) *out_ndc_y = 0.0f;
+        return VD_INVALID;
+    }
+    return project_direction_impl(projector, x, y, z, out_ndc_x, out_ndc_y);
+}
+
+static vd_status project_clip_impl(
     const vd_projector *projector,
     float view_x,
     float view_y,
@@ -955,9 +1004,8 @@ vd_status vd_project_clip(
     float far_plane,
     float out_clip_xyzw[4])
 {
-    if (out_clip_xyzw == NULL) return VD_INVALID;
     out_clip_xyzw[0] = out_clip_xyzw[1] = out_clip_xyzw[2] = out_clip_xyzw[3] = 0.0f;
-    if (!projector_is_valid(projector)) return VD_INVALID;
+    if (projector == NULL) return VD_INVALID;
     if (!isfinite(view_x) || !isfinite(view_y) || !isfinite(view_z)) {
         return VD_INVALID;
     }
@@ -970,7 +1018,7 @@ vd_status vd_project_clip(
     if (!(depth > 0.0f)) return VD_BEHIND;
 
     float ndc_x, ndc_y;
-    vd_status status = vd_project_direction(
+    vd_status status = project_direction_impl(
         projector, view_x, view_y, view_z, &ndc_x, &ndc_y);
     if (status != VD_OK) return status;
 
@@ -991,6 +1039,39 @@ vd_status vd_project_clip(
     out_clip_xyzw[2] = clip_xyz[2];
     out_clip_xyzw[3] = depth;
     return VD_OK;
+}
+
+vd_status vd_project_clip(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    float out_clip_xyzw[4])
+{
+    if (out_clip_xyzw == NULL) return VD_INVALID;
+    return project_clip_impl(projector, view_x, view_y, view_z,
+                             near_plane, far_plane, out_clip_xyzw);
+}
+
+vd_status vd_project_clip_checked(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    float out_clip_xyzw[4])
+{
+    if (out_clip_xyzw == NULL) return VD_INVALID;
+    if (!projector_is_valid(projector)) {
+        out_clip_xyzw[0] = out_clip_xyzw[1] = 0.0f;
+        out_clip_xyzw[2] = out_clip_xyzw[3] = 0.0f;
+        return VD_INVALID;
+    }
+    return project_clip_impl(projector, view_x, view_y, view_z,
+                             near_plane, far_plane, out_clip_xyzw);
 }
 
 static int direct_mapping_grid_safe(const vd_projector *projector)
