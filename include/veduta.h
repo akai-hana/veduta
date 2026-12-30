@@ -141,6 +141,8 @@ typedef struct vd_lens_config {
  * the documented validation tolerance. Interior blends are canonical:
  * constructors order the pair by projection ID and invert blend when swapping,
  * so mapping is symmetric (A,B,t) == (B,A,1-t).
+ * direct_support is the cached direct-raster classification computed once by
+ * the constructor; queries never resample the display grid.
  */
 typedef struct vd_projector {
     vd_projection projection_a;
@@ -150,6 +152,7 @@ typedef struct vd_projector {
     float aspect;
     float scale_a;
     float scale_b;
+    vd_direct_support direct_support;
 } vd_projector;
 
 /* Primary constructor: resolve lens settings. NULL lens means auto at 90
@@ -265,8 +268,8 @@ VD_API vd_status vd_project_clip_checked(
     float far_plane,
     float out_clip_xyzw[4]);
 
-/* Classify direct-raster support using a fixed 9x9 NDC grid heuristic and the
- * shared projector validator. NONE: grid fails; CONSTRAINED: grid maps finitely
+/* Classify direct-raster support from the constructor-cached fixed 9x9 NDC
+ * grid heuristic. NONE: sampled mapping fails; CONSTRAINED: grid maps finitely
  * and round-trips within tolerance (tessellate nonlinear lenses); FULL: also
  * curvature == 0 (rectilinear) so untessellated direct clipping is safe.
  * NULL/invalid projectors return VD_DIRECT_NONE. */

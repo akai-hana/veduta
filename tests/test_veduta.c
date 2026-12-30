@@ -528,6 +528,9 @@ static void test_malformed_projector(void)
         *scale += 0.25f;
         expect_malformed_projector(p);
     }
+    p = base; p.direct_support = (vd_direct_support)99;
+    expect_malformed_projector(p);
+
     /* Descending canonical pairs are rejected even if scales are intact. */
     p = base;
     {

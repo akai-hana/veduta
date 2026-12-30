@@ -89,6 +89,8 @@ static int scale_matches(float actual, float expected)
     return diff <= tolerance;
 }
 
+static vd_direct_support classify_direct_support(const vd_projector *projector);
+
 /* Normalize by the maximum component first to avoid tiny/huge magnitude
  * overflow. */
 static int normalize3(const float in[3], float out[3])
@@ -534,6 +536,7 @@ vd_projector vd_projector_create(
         ops_for(projection_a)->hfov_scale(projector.hfov_deg);
     projector.scale_b =
         ops_for(projection_b)->hfov_scale(projector.hfov_deg);
+    projector.direct_support = classify_direct_support(&projector);
     return projector;
 }
 
@@ -624,6 +627,11 @@ static int projector_is_valid(const vd_projector *projector)
         ops_for(projector->projection_b)->hfov_scale(projector->hfov_deg);
     if (!scale_matches(projector->scale_a, expected_a)) return 0;
     if (!scale_matches(projector->scale_b, expected_b)) return 0;
+    if (projector->direct_support != VD_DIRECT_NONE &&
+        projector->direct_support != VD_DIRECT_CONSTRAINED &&
+        projector->direct_support != VD_DIRECT_FULL) {
+        return 0;
+    }
     return 1;
 }
 
@@ -1094,14 +1102,28 @@ static int direct_mapping_grid_safe(const vd_projector *projector)
     return 1;
 }
 
-vd_direct_support vd_projector_direct_support(const vd_projector *projector)
+static float projector_curvature_unchecked(const vd_projector *projector)
 {
-    if (!projector_is_valid(projector)) return VD_DIRECT_NONE;
+    float curvature_a = ops_for(projector->projection_a)->info.curvature;
+    float curvature_b = ops_for(projector->projection_b)->info.curvature;
+    if (projector->blend <= 0.0f) return curvature_a;
+    if (projector->blend >= 1.0f) return curvature_b;
+    return curvature_a + (curvature_b - curvature_a) * projector->blend;
+}
+
+static vd_direct_support classify_direct_support(const vd_projector *projector)
+{
     if (!direct_mapping_grid_safe(projector)) return VD_DIRECT_NONE;
-    if (vd_projector_curvature(projector) > 0.0f) {
+    if (projector_curvature_unchecked(projector) > 0.0f) {
         return VD_DIRECT_CONSTRAINED;
     }
     return VD_DIRECT_FULL;
+}
+
+vd_direct_support vd_projector_direct_support(const vd_projector *projector)
+{
+    if (!projector_is_valid(projector)) return VD_DIRECT_NONE;
+    return projector->direct_support;
 }
 
 int vd_projector_direct_supported(const vd_projector *projector)

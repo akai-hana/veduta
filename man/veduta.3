@@ -195,9 +195,11 @@ at every grid sample.
 2e-3; maximum forward/inverse round-trip error at every grid sample.
 .El
 .Pp
-Direct support is queried with
+Direct support is classified once during projector construction and queried
+with
 .Fn vd_projector_direct_support
-rather than by changing these fixed limits.
+rather than by changing these fixed limits or resampling the grid on each
+query.
 .Sh TYPES
 .Bl -tag -width Ds
 .It Vt vd_projection
@@ -250,8 +252,9 @@ Resolved value with public fields
 .Ft hfov_deg ,
 .Ft aspect ,
 .Ft scale_a ,
-and
-.Ft scale_b .
+.Ft scale_b ,
+and cached
+.Ft direct_support .
 Fields are read-only by contract: build with
 .Fn vd_projector_init ,
 .Fn vd_projector_create ,
