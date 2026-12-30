@@ -16,6 +16,8 @@ option(VEDUTA_BUILD_GL_PARITY_TESTS
     "Build optional OpenGL/GLFW runtime GLSL parity test when available" ON)
 option(VEDUTA_ENABLE_GLSL "Embed checked-in GLSL snippets in the library" ON)
 option(VEDUTA_BUILD_SHARED "Build a shared library instead of a static library" OFF)
+option(VEDUTA_INSTALL_AMALGAMATION
+    "Install the single-header amalgamation instead of split headers" OFF)
 option(VEDUTA_ENABLE_SANITIZERS "Build tests with AddressSanitizer/UBSan" OFF)
 option(VEDUTA_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 set(VEDUTA_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/veduta"
@@ -93,8 +95,13 @@ install(TARGETS veduta
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
-install(FILES include/veduta.h include/veduta_defs.inc
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+if(VEDUTA_INSTALL_AMALGAMATION)
+    install(FILES single_include/veduta.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+else()
+    install(FILES include/veduta.h include/veduta_defs.inc
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+endif()
 install(FILES man/veduta.3 DESTINATION ${CMAKE_INSTALL_MANDIR}/man3)
 install(FILES
     glsl/veduta_defs.glsl
@@ -178,6 +185,18 @@ if(VEDUTA_BUILD_TESTS)
     target_link_libraries(test_veduta PRIVATE veduta)
     add_test(NAME test_veduta COMMAND test_veduta)
 
+    if(VEDUTA_ENABLE_GLSL)
+        veduta_add_c_test(test_amalgamation_ref tests/amalgamation_smoke.c)
+        target_link_libraries(test_amalgamation_ref PRIVATE veduta)
+        veduta_add_c_test(test_amalgamation tests/amalgamation_smoke.c)
+        target_include_directories(test_amalgamation PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
+        target_compile_definitions(test_amalgamation PRIVATE VEDUTA_IMPLEMENTATION)
+        if(NOT MSVC)
+            target_link_libraries(test_amalgamation PRIVATE m)
+        endif()
+    endif()
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         veduta_add_python_test(veduta_version tests/check_version.py)
@@ -186,14 +205,24 @@ if(VEDUTA_BUILD_TESTS)
         veduta_add_python_test(veduta_docs tests/check_docs.py)
         veduta_add_python_test(veduta_glsl tests/validate_glsl.py)
         veduta_add_python_test(veduta_glsl_embed tools/embed_glsl.py --check)
+        veduta_add_python_test(veduta_amalgamation_check
+            tests/amalgamation_test.py --check-only)
         veduta_add_python_test(veduta_manpage tests/validate_manpage.py)
+        if(VEDUTA_ENABLE_GLSL)
+            add_test(NAME veduta_amalgamation
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/amalgamation_test.py
+                        --library-exe $<TARGET_FILE:test_amalgamation_ref>
+                        --amalgamation-exe $<TARGET_FILE:test_amalgamation>)
+        endif()
         if(NOT VEDUTA_ENABLE_SANITIZERS)
             add_test(NAME veduta_install_smoke
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/install_smoke.py
                         ${CMAKE_BINARY_DIR}
                         --glsl $<IF:$<BOOL:${VEDUTA_ENABLE_GLSL}>,ON,OFF>
-                        --shared $<IF:$<BOOL:${VEDUTA_BUILD_SHARED}>,ON,OFF>)
+                        --shared $<IF:$<BOOL:${VEDUTA_BUILD_SHARED}>,ON,OFF>
+                        --amalgamation $<IF:$<BOOL:${VEDUTA_INSTALL_AMALGAMATION}>,ON,OFF>)
         endif()
     else()
         message(STATUS

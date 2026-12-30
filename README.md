@@ -46,6 +46,7 @@ cmake --install build --prefix "$HOME/.local"
 | --- | --- | --- |
 | `VEDUTA_ENABLE_GLSL` | `ON` | Embed the checked-in GLSL snippets; `OFF` builds CPU-only math with `vd_glsl_ray()` / `vd_glsl_direct()` returning `NULL`. |
 | `VEDUTA_BUILD_SHARED` | `OFF` | `ON` builds and installs a shared library with explicit visibility/export annotations. |
+| `VEDUTA_INSTALL_AMALGAMATION` | `OFF` | `ON` installs `single_include/veduta.h` as `veduta.h` instead of the split headers. |
 | `VEDUTA_BUILD_TESTS` | top-level `ON` | Builds C tests and portable repository checks. |
 | `VEDUTA_BUILD_GL_PARITY_TESTS` | `ON` | Builds the OpenGL/GLFW shader parity test when GLSL and OpenGL are available. |
 | `VEDUTA_WARNINGS_AS_ERRORS` | `OFF` | Enables `-Werror` or `/WX` for project targets. |
@@ -53,8 +54,10 @@ cmake --install build --prefix "$HOME/.local"
 
 Install artifacts include the library, `veduta.h`, the shared
 `veduta_defs.inc` manifest, `veduta(3)`, standalone shader sources under
-`share/veduta/glsl/`, and relocatable CMake and pkg-config package files. The
-installed package can be consumed with:
+`share/veduta/glsl/`, and relocatable CMake and pkg-config package files.
+With `-DVEDUTA_INSTALL_AMALGAMATION=ON`, the self-contained single header is
+installed as `veduta.h` instead and `veduta_defs.inc` is omitted. The installed
+package can be consumed with:
 
 ```cmake
 find_package(veduta CONFIG REQUIRED)
@@ -85,11 +88,13 @@ zig build test
 zig build
 zig build -Dglsl=false
 zig build -Dshared=true
+zig build -Damalgamation=true
 ```
 
 `-Dglsl` defaults to `true` and embeds the checked-in GLSL snippets; `-Dshared` defaults to `false`, matching CMake.
-`zig build` installs into `zig-out/`; `python3 tests/check_zig_install.py`
-verifies the installed tree.
+`-Damalgamation=true` installs the single-header amalgamation instead of the
+split headers. `zig build` installs into `zig-out/`; for example
+`python3 tests/check_zig_install.py --amalgamation ON` verifies that tree.
 
 GLSL changes are not generated during the build. Regenerate the checked-in
 embedding source after editing `glsl/*.glsl`:
@@ -97,6 +102,37 @@ embedding source after editing `glsl/*.glsl`:
 ```sh
 python3 tools/embed_glsl.py src/veduta_glsl.c
 ```
+
+## Single-header amalgamation
+
+`single_include/veduta.h` embeds the declarations, constants, C implementation,
+and checked-in GLSL strings. Copy that one file into a project and define
+`VEDUTA_IMPLEMENTATION` in exactly one translation unit before including it:
+
+```c
+#define VEDUTA_IMPLEMENTATION
+#include "veduta.h"
+
+int main(void)
+{
+    vd_projector projector = vd_projector_auto(100.0f, 16.0f / 9.0f);
+    return projector.direct_support == VD_DIRECT_NONE;
+}
+```
+
+Other translation units include `veduta.h` without the macro. The amalgamation
+always embeds the GLSL snippets; build CPU-only consumers against the normal
+split sources or library. Regenerate it after changing the header, sources,
+or GLSL snippets with:
+
+```sh
+python3 tools/amalgamate.py single_include/veduta.h
+```
+
+`python3 tests/amalgamation_test.py` checks that the generated header is current
+and compiles an isolated copy with strict C99 warnings to compare its output
+against the normal library build. CMake uses
+`-DVEDUTA_INSTALL_AMALGAMATION=ON`; Zig uses `-Damalgamation=true`.
 
 ## Minimal C example
 

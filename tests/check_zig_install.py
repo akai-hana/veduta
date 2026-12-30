@@ -38,20 +38,35 @@ def main() -> int:
         choices=("static", "shared"),
         help="require the installed library to be static or shared",
     )
+    parser.add_argument(
+        "--amalgamation",
+        choices=("ON", "OFF"),
+        default="OFF",
+        help="expect the single-header amalgamation install (default: OFF)",
+    )
     args = parser.parse_args()
 
     out = pathlib.Path(args.prefix)
     if not out.is_absolute():
         out = ROOT / out
     errors = []
-    for relative, source in (
-        ("include/veduta.h", ROOT / "include/veduta.h"),
-        ("include/veduta_defs.inc", ROOT / "include/veduta_defs.inc"),
+    expected_files = [
+        (
+            "include/veduta.h",
+            ROOT / "single_include" / "veduta.h"
+            if args.amalgamation == "ON"
+            else ROOT / "include" / "veduta.h",
+        ),
         ("share/man/man3/veduta.3", ROOT / "man/veduta.3"),
         ("share/veduta/glsl/veduta_defs.glsl", ROOT / "glsl/veduta_defs.glsl"),
         ("share/veduta/glsl/veduta_ray.glsl", ROOT / "glsl/veduta_ray.glsl"),
         ("share/veduta/glsl/veduta_direct.glsl", ROOT / "glsl/veduta_direct.glsl"),
-    ):
+    ]
+    if args.amalgamation == "OFF":
+        expected_files.append(
+            ("include/veduta_defs.inc", ROOT / "include/veduta_defs.inc")
+        )
+    for relative, source in expected_files:
         installed = out / relative
         if not installed.is_file():
             errors.append(f"missing {out.relative_to(ROOT)}/{relative}"

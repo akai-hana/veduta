@@ -11,6 +11,7 @@
         "glsl",
         "include",
         "src",
+        "single_include",
         "tests",
         "tools",
         "cmake",

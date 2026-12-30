@@ -11,6 +11,7 @@ const c_flags = [_][]const u8{
     "-Werror",
 };
 const c_flags_export = c_flags ++ [_][]const u8{"-DVD_EXPORTS"};
+const amalgamation_flags = c_flags ++ [_][]const u8{"-DVEDUTA_IMPLEMENTATION"};
 
 /// Attach Veduta's C sources, public include path, and libm (when needed).
 fn addVedutaC(
@@ -40,6 +41,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const glsl = b.option(bool, "glsl", "Embed GLSL snippets (default: true)") orelse true;
     const shared = b.option(bool, "shared", "Build an installed shared library (default: false)") orelse false;
+    const amalgamation = b.option(bool, "amalgamation", "Install the single-header amalgamation (default: false)") orelse false;
 
     const glsl_source: std.Build.LazyPath = if (glsl)
         b.path("src/veduta_glsl.c")
@@ -78,8 +80,12 @@ pub fn build(b: *std.Build) void {
         .root_module = lib_mod,
     });
     b.installArtifact(lib);
-    lib.installHeader(b.path("include/veduta.h"), "veduta.h");
-    b.installFile("include/veduta_defs.inc", "include/veduta_defs.inc");
+    if (amalgamation) {
+        lib.installHeader(b.path("single_include/veduta.h"), "veduta.h");
+    } else {
+        lib.installHeader(b.path("include/veduta.h"), "veduta.h");
+        b.installFile("include/veduta_defs.inc", "include/veduta_defs.inc");
+    }
     b.installFile("man/veduta.3", "share/man/man3/veduta.3");
     b.installFile("glsl/veduta_defs.glsl", "share/veduta/glsl/veduta_defs.glsl");
     b.installFile("glsl/veduta_ray.glsl", "share/veduta/glsl/veduta_ray.glsl");
@@ -112,11 +118,30 @@ pub fn build(b: *std.Build) void {
     });
     const run_c_tests = b.addRunArtifact(c_tests);
 
+    const amalgamation_tests = b.addExecutable(.{
+        .name = "test_amalgamation",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    amalgamation_tests.root_module.addIncludePath(b.path("single_include"));
+    amalgamation_tests.root_module.addCSourceFile(.{
+        .file = b.path("tests/amalgamation_smoke.c"),
+        .flags = &amalgamation_flags,
+    });
+    if (target.result.os.tag != .windows) {
+        amalgamation_tests.root_module.linkSystemLibrary("m", .{});
+    }
+    const run_amalgamation_tests = b.addRunArtifact(amalgamation_tests);
+
     // Cross-file version, constant, GLSL validation, docs, and manpage checks
     // use portable Python scripts when a host interpreter is available.
     const test_step = b.step("test", "Run C, Zig, and repository checks");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
+    test_step.dependOn(&run_amalgamation_tests.step);
     if (b.findProgram(.{ .names = &.{ "python3", "python" } })) |python| {
         const checks = [_]struct {
             script: []const u8,
@@ -129,6 +154,7 @@ pub fn build(b: *std.Build) void {
             .{ .script = "tests/validate_manpage.py", .args = &.{} },
             .{ .script = "tests/validate_glsl.py", .args = &.{} },
             .{ .script = "tools/embed_glsl.py", .args = &.{"--check"} },
+            .{ .script = "tests/amalgamation_test.py", .args = &.{} },
         };
         for (checks) |check| {
             const run_check = b.addSystemCommand(&.{python});

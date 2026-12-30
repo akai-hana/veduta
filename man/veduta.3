@@ -1012,6 +1012,13 @@ Set ON to build a shared library with explicit symbol visibility and the
 public
 .Dv VD_API
 export annotations.
+.It Dv VEDUTA_INSTALL_AMALGAMATION
+Default OFF.
+Set ON to install
+.Pa single_include/veduta.h
+as
+.In veduta.h
+instead of the split header and manifest.
 .It Dv VEDUTA_BUILD_TESTS
 Default ON only for a top-level build.
 .It Dv VEDUTA_BUILD_GL_PARITY_TESTS
@@ -1020,11 +1027,20 @@ Default ON when GLFW/OpenGL are available and GLSL is enabled.
 Optional GCC/Clang sanitizer and warnings-as-errors switches.
 .El
 .Pp
-Installed artifacts include the library, header,
-.In veduta_defs.inc ,
-this manual page, a relocatable CMake package exporting
+Installed artifacts include the library, header, this manual page, standalone
+shader sources, a relocatable CMake package exporting
 .Sy veduta::veduta ,
 and a relocatable pkg-config file.
+Normally the split headers are
+.In veduta.h
+and
+.In veduta_defs.inc ;
+with
+.Dv VEDUTA_INSTALL_AMALGAMATION=ON ,
+.Pa single_include/veduta.h
+is installed as
+.In veduta.h
+and the manifest is omitted.
 The package files describe both static and shared builds; a shared
 pkg-config configuration adds
 .Dv -DVD_SHARED
@@ -1034,7 +1050,9 @@ The Zig build accepts matching options:
 .Li -Dglsl=false
 omits embedded GLSL strings and
 .Li -Dshared=true
-installs a shared C library instead of the default static one.
+installs a shared C library instead of the default static one, and
+.Li -Damalgamation=true
+installs the single header instead of the split headers.
 Embedded GLSL uses the checked-in generated source when GLSL is enabled.
 The Zig module still compiles the C sources into consuming Zig builds;
 the option controls the installed C library and embedded snippets.
@@ -1060,6 +1078,39 @@ Regenerate it after GLSL edits with
 .Bd -literal -offset indent
 python3 tools/embed_glsl.py src/veduta_glsl.c
 .Ed
+.Sh SINGLE-HEADER AMALGAMATION
+.Pa single_include/veduta.h
+is a checked-in standalone header combining the public declarations, shared
+constants, C implementation, and embedded GLSL strings.
+Define
+.Dv VEDUTA_IMPLEMENTATION
+in exactly one translation unit before including it to emit the implementation:
+.Bd -literal -offset indent
+#define VEDUTA_IMPLEMENTATION
+#include "veduta.h"
+
+int main(void) {
+    vd_projector p = vd_projector_auto(100.0f, 16.0f / 9.0f);
+    return p.direct_support == VD_DIRECT_NONE;
+}
+.Ed
+.Pp
+Other translation units include
+.In veduta.h
+without defining the macro.
+The amalgamation always embeds GLSL; use the split headers or library for
+CPU-only builds.
+Regenerate it after changing headers, sources, or GLSL snippets with
+.Bd -literal -offset indent
+python3 tools/amalgamate.py single_include/veduta.h
+.Ed
+.Pp
+The test suite runs
+.Pa tools/amalgamate.py --check
+and
+.Pa tests/amalgamation_test.py ,
+which compiles an isolated copy with strict C99 warnings and verifies its
+output matches the normal library.
 .Sh EXAMPLES
 Resolve a projector once, then use either inverse or direct mapping:
 .Bd -literal -offset indent
@@ -1120,7 +1171,8 @@ The generated snippets target GLSL 330.
 Veduta 4.1.0 is the current release.
 This release adds depth-range helpers and clip entry points for both OpenGL and
 zero-to-one normalized depth while keeping y-up orientation fixed and
-documented across C and GLSL.
+documented across C and GLSL, plus a verified single-header amalgamation
+install option.
 Veduta 4.0.0 simplified the public API to a small raylib-style core, removed
 legacy lens configuration and compatibility wrappers, stored minimal active
 projector/snapshot state, cached direct-support classification, and split

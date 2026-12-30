@@ -128,12 +128,19 @@ def main() -> int:
     parser.add_argument("--config", help="multi-config configuration (default: auto)")
     parser.add_argument("--glsl", choices=("ON", "OFF"), required=True)
     parser.add_argument("--shared", choices=("ON", "OFF"), required=True)
+    parser.add_argument(
+        "--amalgamation",
+        choices=("ON", "OFF"),
+        default="OFF",
+        help="expect the single-header amalgamation install (default: OFF)",
+    )
     args = parser.parse_args()
 
     build_dir = pathlib.Path(args.build_dir).resolve()
     config = args.config or default_config(build_dir)
     glsl_enabled = args.glsl == "ON"
     shared_enabled = args.shared == "ON"
+    amalgamation_enabled = args.amalgamation == "ON"
     expected_output = "rectilinear glsl" if glsl_enabled else "rectilinear cpu"
 
     with tempfile.TemporaryDirectory(prefix="veduta-install-") as tmp:
@@ -156,11 +163,12 @@ def main() -> int:
 
         required_names = {
             "veduta.h": None,
-            "veduta_defs.inc": None,
             "veduta.3": None,
             "vedutaConfig.cmake": None,
             "veduta.pc": None,
         }
+        if not amalgamation_enabled:
+            required_names["veduta_defs.inc"] = None
         installed = [p for p in original_prefix.rglob("*") if p.is_file()]
         for path in installed:
             if path.name in required_names:
@@ -169,6 +177,22 @@ def main() -> int:
         if missing:
             print(
                 "installed files missing: " + ", ".join(sorted(missing)),
+                file=sys.stderr,
+            )
+            return 1
+        expected_header = (
+            ROOT / "single_include" / "veduta.h"
+            if amalgamation_enabled
+            else ROOT / "include" / "veduta.h"
+        )
+        if required_names["veduta.h"].read_bytes() != expected_header.read_bytes():
+            print("installed veduta.h does not match expected source", file=sys.stderr)
+            return 1
+        if amalgamation_enabled and any(
+            path.name == "veduta_defs.inc" for path in installed
+        ):
+            print(
+                "split header veduta_defs.inc installed in amalgamation mode",
                 file=sys.stderr,
             )
             return 1
