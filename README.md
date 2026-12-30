@@ -245,3 +245,10 @@ projector mutations, and mapping round trips.
 ## License
 
 Mozilla Public License 2.0 (`MPL-2.0`). See [LICENSE](LICENSE).
+
+MPL-2.0 is file-level copyleft: it can be linked into closed-source or
+commercial applications, while changes to Veduta's own source files must be
+made available under MPL-2.0. A permissive license such as zlib or MIT would
+remove that small obligation and may lower adoption friction for small
+graphics projects, but relicensing is an author decision because it requires
+agreement from copyright holders and contributors.
