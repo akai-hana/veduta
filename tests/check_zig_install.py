@@ -48,6 +48,9 @@ def main() -> int:
         ("include/veduta.h", ROOT / "include/veduta.h"),
         ("include/veduta_defs.inc", ROOT / "include/veduta_defs.inc"),
         ("share/man/man3/veduta.3", ROOT / "man/veduta.3"),
+        ("share/veduta/glsl/veduta_defs.glsl", ROOT / "glsl/veduta_defs.glsl"),
+        ("share/veduta/glsl/veduta_ray.glsl", ROOT / "glsl/veduta_ray.glsl"),
+        ("share/veduta/glsl/veduta_direct.glsl", ROOT / "glsl/veduta_direct.glsl"),
     ):
         installed = out / relative
         if not installed.is_file():

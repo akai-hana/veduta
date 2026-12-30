@@ -172,6 +172,15 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
+        for name in ("veduta_defs.glsl", "veduta_ray.glsl", "veduta_direct.glsl"):
+            installed_glsl = original_prefix / "share" / "veduta" / "glsl" / name
+            expected_glsl = ROOT / "glsl" / name
+            if not installed_glsl.is_file():
+                print(f"installed GLSL source missing: {name}", file=sys.stderr)
+                return 1
+            if installed_glsl.read_bytes() != expected_glsl.read_bytes():
+                print(f"installed GLSL source differs: {name}", file=sys.stderr)
+                return 1
         if shared_enabled:
             if not shared_library_present(installed):
                 print("installed shared library missing", file=sys.stderr)

@@ -96,6 +96,11 @@ install(TARGETS veduta
 install(FILES include/veduta.h include/veduta_defs.inc
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES man/veduta.3 DESTINATION ${CMAKE_INSTALL_MANDIR}/man3)
+install(FILES
+    glsl/veduta_defs.glsl
+    glsl/veduta_ray.glsl
+    glsl/veduta_direct.glsl
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/veduta/glsl)
 
 install(EXPORT vedutaTargets
     FILE vedutaTargets.cmake

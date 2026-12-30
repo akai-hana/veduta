@@ -52,8 +52,9 @@ cmake --install build --prefix "$HOME/.local"
 | `VEDUTA_ENABLE_SANITIZERS` | `OFF` | Enables AddressSanitizer/UBSan with GCC/Clang. |
 
 Install artifacts include the library, `veduta.h`, the shared
-`veduta_defs.inc` manifest, `veduta(3)`, and relocatable CMake and pkg-config
-package files. The installed package can be consumed with:
+`veduta_defs.inc` manifest, `veduta(3)`, standalone shader sources under
+`share/veduta/glsl/`, and relocatable CMake and pkg-config package files. The
+installed package can be consumed with:
 
 ```cmake
 find_package(veduta CONFIG REQUIRED)

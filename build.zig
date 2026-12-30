@@ -81,6 +81,9 @@ pub fn build(b: *std.Build) void {
     lib.installHeader(b.path("include/veduta.h"), "veduta.h");
     b.installFile("include/veduta_defs.inc", "include/veduta_defs.inc");
     b.installFile("man/veduta.3", "share/man/man3/veduta.3");
+    b.installFile("glsl/veduta_defs.glsl", "share/veduta/glsl/veduta_defs.glsl");
+    b.installFile("glsl/veduta_ray.glsl", "share/veduta/glsl/veduta_ray.glsl");
+    b.installFile("glsl/veduta_direct.glsl", "share/veduta/glsl/veduta_direct.glsl");
 
     // Zig tests.
     const zig_tests = b.addTest(.{
