@@ -17,9 +17,9 @@ blending between any two projections.
 
 - **Stateless and allocation-free**: no heap allocation, mutable globals, OS, or
   thread dependencies. Projectors are plain copyable values.
-- **Safe by construction**: constructors sanitize inputs; validation and
-  reconfiguration keep derived state consistent; malformed projectors and
-  invalid inputs fail cleanly instead of propagating NaN or Inf.
+- **Safe by construction**: constructors sanitize inputs and cache derived
+  state; checked entry points reject malformed projectors; invalid inputs fail
+  cleanly instead of propagating NaN or Inf.
 - **Renderer-independent**: use inverse display-to-ray mapping for fullscreen
   warps, or forward mapping for direct rasterization with tessellation where
   needed.
@@ -101,7 +101,7 @@ int main(void)
     vd_projector projector = vd_projector_auto(100.0f, aspect);
 
     vd_projection_uniforms uniforms;
-    if (!vd_projector_uniforms(&projector, &uniforms)) {
+    if (vd_projector_uniforms(&projector, &uniforms) != VD_OK) {
         return 1; /* invalid projector; *out was zeroed */
     }
 

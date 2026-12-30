@@ -47,7 +47,7 @@ def main() -> int:
         if "/*" not in previous and "*/" not in previous:
             errors.append(f"header declaration for {name} has no contract comment")
 
-    if len(functions) <= 20:
+    if len(functions) < 12:
         errors.append(f"unexpectedly few public functions found: {len(functions)}")
     seen: set[str] = set()
     for name, _ in functions:
@@ -63,10 +63,14 @@ def main() -> int:
         "VD_DIRECT_NONE",
         "VD_DIRECT_CONSTRAINED",
         "VD_DIRECT_FULL",
+        "vd_projector_create",
+        "vd_projector_auto",
         "vd_projector_validate",
-        "vd_projector_reconfigure",
         "vd_projector_uniforms",
         "vd_projector_direct_support",
+        "vd_screen_to_ray_checked",
+        "vd_project_direction_checked",
+        "vd_project_clip_checked",
         "vdProjectorUniforms",
     ):
         if symbol not in header_text:

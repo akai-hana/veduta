@@ -3,11 +3,11 @@ const std = @import("std");
 const vd = @import("veduta");
 
 test "binding constants and GLSL snippets" {
-    const expected_version = "3.0.1";
+    const expected_version = "4.0.0";
     try std.testing.expectEqualStrings(expected_version, vd.version);
-    try std.testing.expectEqual(@as(u32, 3), vd.version_major);
+    try std.testing.expectEqual(@as(u32, 4), vd.version_major);
     try std.testing.expectEqual(@as(u32, 0), vd.version_minor);
-    try std.testing.expectEqual(@as(u32, 1), vd.version_patch);
+    try std.testing.expectEqual(@as(u32, 0), vd.version_patch);
     try std.testing.expect(vd.info_seam == 1);
     try std.testing.expect(vd.info_antipode == 2);
     try std.testing.expect(vd.info_poles == 4);
@@ -61,12 +61,8 @@ test "zig binding basics" {
     const projector = vd.c.vd_projector_auto(100.0, aspect);
     try std.testing.expect(vd.c.vd_projector_validate(&projector) == vd.ok);
     try std.testing.expect(vd.c.vd_projector_direct_support(&projector) == vd.direct_constrained);
-    try std.testing.expect(vd.c.vd_projector_direct_supported(&projector) == 0);
-    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&projector) == 1);
     const rectilinear = vd.c.vd_projector_auto(70.0, aspect);
     try std.testing.expect(vd.c.vd_projector_direct_support(&rectilinear) == vd.direct_full);
-    try std.testing.expect(vd.c.vd_projector_direct_supported(&rectilinear) == 1);
-    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&rectilinear) == 1);
 
     var ray: [3]f32 = .{ 0, 0, 0 };
     try std.testing.expect(vd.c.vd_screen_to_ray(&projector, 0.0, 0.0, &ray) == vd.ok);
@@ -106,24 +102,22 @@ test "projector sanitization, snapshots, and malformed rejection" {
     try std.testing.expect(std.math.isFinite(sanitized.scale_b) and sanitized.scale_b > 0.0);
 
     var uniforms: vd.ProjectionUniforms = undefined;
-    try std.testing.expect(vd.c.vd_projector_uniforms(&sanitized, &uniforms) == 1);
+    try std.testing.expect(vd.c.vd_projector_uniforms(&sanitized, &uniforms) == vd.ok);
     try std.testing.expectEqual(sanitized.scale_a, uniforms.scale_a);
     try std.testing.expectEqual(sanitized.scale_b, uniforms.scale_b);
     try std.testing.expectEqual(@as(f32, sanitized.aspect), uniforms.aspect);
     try std.testing.expectEqual(@as(c_int, @intCast(sanitized.projection_a)), uniforms.projection_a);
 
-    var reconfigured = sanitized;
-    const lens = vd.LensConfig{
-        .mode = vd.lens_manual,
-        .fov_deg = 110.0,
-        .projection_a = vd.equirectangular,
-        .projection_b = vd.rectilinear,
-        .blend = 0.25,
-    };
-    try std.testing.expect(vd.c.vd_projector_reconfigure(&reconfigured, &lens, 2.0) == vd.ok);
-    try std.testing.expect(reconfigured.projection_a == vd.rectilinear);
-    try std.testing.expect(reconfigured.projection_b == vd.equirectangular);
-    try std.testing.expectApproxEqAbs(reconfigured.blend, 0.75, 1e-6);
+    const reversed = vd.c.vd_projector_create(
+        vd.equirectangular,
+        vd.rectilinear,
+        0.25,
+        110.0,
+        2.0,
+    );
+    try std.testing.expect(reversed.projection_a == vd.rectilinear);
+    try std.testing.expect(reversed.projection_b == vd.equirectangular);
+    try std.testing.expectApproxEqAbs(reversed.blend, 0.75, 1e-6);
 
     const clamped = vd.c.vd_projector_create(
         vd.panini,
@@ -148,21 +142,18 @@ test "projector sanitization, snapshots, and malformed rejection" {
         .projection_b = 2,
         .blend = 0.5,
     };
-    try std.testing.expect(vd.c.vd_projector_uniforms(&bad, &bad_uniforms) == 0);
+    try std.testing.expect(vd.c.vd_projector_uniforms(&bad, &bad_uniforms) == vd.invalid);
     try std.testing.expectEqual(@as(f32, 0.0), bad_uniforms.aspect);
     var ray: [3]f32 = .{ 1, 1, 1 };
-    try std.testing.expect(vd.c.vd_screen_to_ray(&bad, 0.0, 0.0, &ray) == vd.invalid);
+    try std.testing.expect(vd.c.vd_screen_to_ray_checked(&bad, 0.0, 0.0, &ray) == vd.invalid);
     try std.testing.expectEqual([3]f32{ 0, 0, 0 }, ray);
 
     var x: f32 = 1.0;
     var y: f32 = 1.0;
-    try std.testing.expect(vd.c.vd_project_direction(&bad, 0.0, 0.0, -1.0, &x, &y) == vd.invalid);
+    try std.testing.expect(vd.c.vd_project_direction_checked(&bad, 0.0, 0.0, -1.0, &x, &y) == vd.invalid);
     try std.testing.expectEqual(@as(f32, 0.0), x);
     try std.testing.expectEqual(@as(f32, 0.0), y);
-    try std.testing.expect(vd.c.vd_projector_curvature(&bad) == 0.0);
     try std.testing.expect(vd.c.vd_projector_direct_support(&bad) == vd.direct_none);
-    try std.testing.expect(vd.c.vd_projector_direct_supported(&bad) == 0);
-    try std.testing.expect(vd.c.vd_projector_direct_mapping_supported(&bad) == 0);
 }
 
 test "statuses, auto curve, and clip validation" {

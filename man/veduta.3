@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: MPL-2.0
-.Dd December 28, 2026
+.Dd December 30, 2026
 .Dt VEDUTA 3
 .Os
 .Sh NAME
@@ -16,13 +16,7 @@
 .Fn vd_projection_vfov_to_hfov "vd_projection projection" "float vfov_deg" "float aspect"
 .Ft float
 .Fn vd_projection_scale "vd_projection projection" "float hfov_deg"
-.Ft float
-.Fn vd_hfov_to_vfov "float hfov_deg" "float aspect"
-.Ft float
-.Fn vd_vfov_to_hfov "float vfov_deg" "float aspect"
 .Pp
-.Ft vd_projector
-.Fn vd_projector_init "const vd_lens_config *lens" "float aspect"
 .Ft vd_projector
 .Fn vd_projector_create "vd_projection projection_a" "vd_projection projection_b" "float blend" "float hfov_deg" "float aspect"
 .Ft vd_projector
@@ -30,11 +24,7 @@
 .Ft vd_status
 .Fn vd_projector_validate "const vd_projector *projector"
 .Ft vd_status
-.Fn vd_projector_reconfigure "vd_projector *projector" "const vd_lens_config *lens" "float aspect"
-.Ft int
 .Fn vd_projector_uniforms "const vd_projector *projector" "vd_projection_uniforms *out"
-.Ft float
-.Fn vd_projector_curvature "const vd_projector *projector"
 .Pp
 .Ft vd_status
 .Fn vd_screen_to_ray "const vd_projector *projector" "float ndc_x" "float ndc_y" "float out_xyz[3]"
@@ -51,10 +41,6 @@
 .Pp
 .Ft vd_direct_support
 .Fn vd_projector_direct_support "const vd_projector *projector"
-.Ft int
-.Fn vd_projector_direct_supported "const vd_projector *projector"
-.Ft int
-.Fn vd_projector_direct_mapping_supported "const vd_projector *projector"
 .Pp
 .Ft const char *
 .Fn vd_glsl_ray "void"
@@ -206,15 +192,6 @@ query.
 Enum of built-in projections listed under CONVENTIONS.
 An invalid value falls back to rectilinear in metadata and FOV helpers and
 is rejected in projector validation.
-.It Vt vd_lens_mode
-.Dv VD_LENS_OFF
-(rectilinear),
-.Dv VD_LENS_AUTO
-(smooth dynamic FOV curve), or
-.Dv VD_LENS_MANUAL
-(blend between two projections).
-Invalid modes fall back to
-.Dv VD_LENS_OFF .
 .It Vt vd_status
 .Dv VD_OK
 (success),
@@ -236,14 +213,6 @@ Read-only metadata with fields
 .Ft curvature ,
 and
 .Ft flags .
-.It Vt vd_lens_config
-Input fields
-.Ft mode ,
-.Ft fov_deg ,
-.Ft projection_a ,
-.Ft projection_b ,
-and
-.Ft blend .
 .It Vt vd_projector
 Resolved value with public fields
 .Ft projection_a ,
@@ -256,12 +225,9 @@ Resolved value with public fields
 and cached
 .Ft direct_support .
 Fields are read-only by contract: build with
-.Fn vd_projector_init ,
-.Fn vd_projector_create ,
+.Fn vd_projector_create
 or
-.Fn vd_projector_auto ,
-and modify with
-.Fn vd_projector_reconfigure .
+.Fn vd_projector_auto .
 .It Vt vd_projection_uniforms
 Exact minimal shader snapshot with fields
 .Ft aspect ,
@@ -384,24 +350,10 @@ It never returns
 .Dv NULL ;
 an invalid projection ID returns the rectilinear entry.
 .Sh PROJECTORS AND VALIDATION
-.Fn vd_projector_init
-is the primary constructor.
-A
-.Dv NULL
-lens resolves the automatic curve at 90 degrees.
-.Dv VD_LENS_OFF
-resolves rectilinear,
-.Dv VD_LENS_AUTO
-resolves the automatic curve, and
-.Dv VD_LENS_MANUAL
-resolves a canonical blend of the two configured projections.
-Invalid modes fall back to
-.Dv VD_LENS_OFF .
-.Pp
 .Fn vd_projector_create
-is a convenience constructor for manual settings, and
+is the manual constructor and
 .Fn vd_projector_auto
-is a convenience constructor for the automatic curve.
+is the automatic-curve constructor.
 Constructors sanitize all inputs and always return a valid projector:
 NaN horizontal FOV becomes 90 and finite values clamp to
 .Li [1, 360] ;
@@ -433,12 +385,19 @@ equivalent to
 .Fn blend(B, A, 1-t)
 within floating-point rounding, including endpoints.
 .Pp
-The four scales correspond to rectilinear, Panini, stereographic, and
-Mercator/equirectangular (which share the same scale).
+The active scales
+.Ft scale_a
+and
+.Ft scale_b
+correspond to
+.Ft projection_a
+and
+.Ft projection_b .
 Each constructor computes them from the sanitized horizontal FOV and each
 projection's maximum supported FOV.
-All derived fields are resolved only in constructors and
-.Fn vd_projector_reconfigure .
+All derived fields, including the cached
+.Ft direct_support
+classification, are resolved only in constructors.
 .Pp
 .Fn vd_projector_validate
 returns
@@ -458,42 +417,22 @@ and each active scale equal to its recomputed value within the validation
 tolerance documented under CONSTANTS AND FIXED LIMITS.
 Otherwise it returns
 .Dv VD_INVALID .
-The checked mapping entry points, snapshot, curvature, and direct-support
-entry points use this same validation rule.
+The checked mapping entry points, snapshot, and direct-support entry points
+use this same validation rule.
 Plain mapping functions omit it on the trusted fast path; all paths remain
 memory-safe for arbitrary projector bytes.
 .Pp
-.Fn vd_projector_reconfigure
-atomically replaces
-.Fa *projector
-with the sanitized result of resolving
-.Fa lens
-at
-.Fa aspect .
-It returns
-.Dv VD_INVALID
-and leaves the projector untouched only when
-.Fa projector
-is
-.Dv NULL ;
-all other inputs sanitize like
-.Fn vd_projector_init .
-.Pp
 .Fn vd_projector_uniforms
-copies the exact shader snapshot fields from a valid projector and returns 1.
+copies the exact shader snapshot fields from a valid projector and returns
+.Dv VD_OK .
 It is the preferred way to populate GLSL uniforms.
 If either argument is
 .Dv NULL
-or the projector is invalid, it returns 0 and zeroes
+or the projector is invalid, it returns
+.Dv VD_INVALID
+and zeroes
 .Fa *out
 when non-NULL.
-.Pp
-.Fn vd_projector_curvature
-returns the blend-weighted curvature hint from projection metadata, using the
-active endpoint at blend 0 or 1 and the weighted pair in between.
-It returns 0 for
-.Dv NULL
-or invalid projectors.
 .Sh FOV CONVERSIONS
 The projection-aware helpers sanitize inputs like the constructors, replace
 NaN angles with 90, clamp horizontal angles to
@@ -603,15 +542,7 @@ It saturates to 360 when
 .Pp
 These thresholds are exact earlier saturation points; do not assume
 saturation only at 180 or 360 degrees.
-.Pp
-The deprecated rectilinear-only compatibility helpers
-.Fn vd_hfov_to_vfov
-and
-.Fn vd_vfov_to_hfov
-sanitize NaN angles to 90, clamp angles and outputs to
-.Li [1, 178]
-degrees, and sanitize aspect like the constructors.
-Prefer the projection-aware helpers for new code.
+
 .Sh MAPPING
 .Fn vd_screen_to_ray
 is the trusted fast path: it assumes the projector was built by a constructor
@@ -780,8 +711,9 @@ seams, and poles all follow this same validation; callers must handle
 at any problematic direction or sample.
 .Sh DIRECT RASTERIZATION
 .Fn vd_projector_direct_support
-validates the projector with the shared rule and evaluates the fixed 9 by 9
-NDC grid documented under CONSTANTS AND FIXED LIMITS.
+validates the projector with the shared rule and returns the cached
+classification computed by the constructor using the fixed 9 by 9 NDC grid
+documented under CONSTANTS AND FIXED LIMITS.
 Each grid sample must map to a ray through
 .Fn vd_screen_to_ray ,
 have forward component above the fixed minimum, map back through
@@ -801,21 +733,11 @@ The grid succeeds and curvature is zero (rectilinear); untessellated direct
 rasterization is considered safe.
 .El
 .Pp
-.Fn vd_projector_direct_supported
-and
-.Fn vd_projector_direct_mapping_supported
-are compatibility wrappers:
-the former returns 1 exactly for
-.Dv VD_DIRECT_FULL ,
-and the latter returns 1 exactly when support is not
-.Dv VD_DIRECT_NONE .
-.Pp
 This classification is a display-grid heuristic, not a guarantee about
 geometry outside the display or across a seam or singularity.
 Even an approved projector can produce the GLSL failure sentinel for a
-behind or invalid vertex, and
-.Fn vd_projector_curvature
-is only a relative tessellation hint.
+behind or invalid vertex.
+Projection metadata curvature is only a relative tessellation hint.
 .Sh GLSL SNIPPETS
 .Fn vd_glsl_ray
 returns the GLSL 330 inverse-mapping snippet, including shared constant
@@ -905,12 +827,10 @@ Never returns
 invalid IDs return the static rectilinear metadata.
 .It Fn vd_projection_scale ,
 .Fn vd_projection_hfov_to_vfov ,
-.Fn vd_projection_vfov_to_hfov ,
-.Fn vd_hfov_to_vfov , Fn vd_vfov_to_hfov
+.Fn vd_projection_vfov_to_hfov
 Always return finite positive degrees or scale values, sanitized and clamped
 as documented above.
-.It Fn vd_projector_init ,
-.Fn vd_projector_create , Fn vd_projector_auto
+.It Fn vd_projector_create , Fn vd_projector_auto
 Always return a valid sanitized projector.
 .It Fn vd_projector_validate
 Returns
@@ -918,22 +838,14 @@ Returns
 or
 .Dv VD_INVALID
 only.
-.It Fn vd_projector_reconfigure
+.It Fn vd_projector_uniforms
 Returns
 .Dv VD_OK
-after assigning a sanitized result, or
+on success or
 .Dv VD_INVALID
-when the projector pointer is
-.Dv NULL
-and leaves it unchanged.
-.It Fn vd_projector_uniforms
-Returns 1 on success and 0 on failure; on failure
+on failure; on failure
 .Fa *out
 is zeroed when non-NULL.
-.It Fn vd_projector_curvature
-Returns a nonnegative curvature hint, or 0 for
-.Dv NULL Ns / Ns invalid
-projectors.
 .It Fn vd_screen_to_ray , Fn vd_screen_to_ray_checked
 Return
 .Dv VD_OK
@@ -964,11 +876,7 @@ Returns
 .Dv VD_DIRECT_NONE
 for
 .Dv NULL Ns / Ns invalid
-or failing projectors, otherwise the classified enum value.
-.It Fn vd_projector_direct_supported ,
-.Fn vd_projector_direct_mapping_supported
-Return 1 or 0 as compatibility wrappers around
-.Fn vd_projector_direct_support .
+projectors, otherwise the constructor-cached classification.
 .It Fn vd_glsl_ray ,
 .Fn vd_glsl_direct
 Return immutable static strings, or
@@ -1045,7 +953,9 @@ if (vd_screen_to_ray(&proj, ndc_x, ndc_y, ray) == VD_OK) {
 }
 
 vd_projection_uniforms u;
-if (vd_projector_uniforms(&proj, &u)) {
+if (vd_projector_uniforms(&proj, &u) != VD_OK) {
+    /* handle invalid projector */
+} else {
     /* upload u.aspect, u.scale_a, u.scale_b,
      * u.projection_a/b, and u.blend */
 }
@@ -1087,9 +997,13 @@ void main() {
 The C API requires C99 with standard math functions and IEEE 754 semantics.
 The generated snippets target GLSL 330.
 .Sh HISTORY
-Veduta 3.0.1 is the current release.
-This release generates the embedded GLSL C source at build time and
-simplifies the C projection helpers.
+Veduta 4.0.0 is the current release.
+This release simplifies the public API to a small raylib-style core, removes
+legacy lens configuration and compatibility wrappers, stores minimal active
+projector/snapshot state, caches direct-support classification, and splits
+trusted fast paths from checked mapping entry points.
+Veduta 3.0.1 generated the embedded GLSL C source at build time and
+simplified the C projection helpers.
 Veduta 3.0.0 renamed the VEDUTA_SHARED and VEDUTA_EXPORTS build definitions
 to VD_SHARED and VD_EXPORTS, matching the VD_ symbol prefix.
 Veduta 2.0.0 added the internal descriptor table, shared C/GLSL constant

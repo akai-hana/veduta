@@ -487,26 +487,6 @@ float vd_projection_vfov_to_hfov(
     return ops_or_rectilinear(projection)->vfov_to_hfov(vfov_deg, aspect);
 }
 
-float vd_hfov_to_vfov(float hfov_deg, float aspect)
-{
-    float h = clampf(sanitize_hfov(hfov_deg),
-                     VD_MIN_HFOV_DEG, VD_INTERNAL_FOV_COMPAT_MAX_DEG);
-    h *= VD_DEG2RAD;
-    float v = 2.0f * atanf(tanf(h * 0.5f) / sanitize_aspect(aspect));
-    return clampf(v * VD_RAD2DEG,
-                  VD_MIN_HFOV_DEG, VD_INTERNAL_FOV_COMPAT_MAX_DEG);
-}
-
-float vd_vfov_to_hfov(float vfov_deg, float aspect)
-{
-    float v = clampf(sanitize_hfov(vfov_deg),
-                     VD_MIN_HFOV_DEG, VD_INTERNAL_FOV_COMPAT_MAX_DEG);
-    v *= VD_DEG2RAD;
-    float h = 2.0f * atanf(tanf(v * 0.5f) * sanitize_aspect(aspect));
-    return clampf(h * VD_RAD2DEG,
-                  VD_MIN_HFOV_DEG, VD_INTERNAL_FOV_COMPAT_MAX_DEG);
-}
-
 vd_projector vd_projector_create(
     vd_projection projection_a,
     vd_projection projection_b,
@@ -568,37 +548,6 @@ vd_projector vd_projector_auto(float hfov_deg, float aspect)
     return vd_projector_create(VD_MERCATOR, VD_MERCATOR, 0.0f, hfov, aspect);
 }
 
-vd_projector vd_projector_init(const vd_lens_config *lens, float aspect)
-{
-    if (lens == NULL) return vd_projector_auto(90.0f, aspect);
-
-    switch (lens->mode) {
-    case VD_LENS_AUTO:
-        return vd_projector_auto(lens->fov_deg, aspect);
-    case VD_LENS_MANUAL:
-        return vd_projector_create(
-            lens->projection_a,
-            lens->projection_b,
-            lens->blend,
-            lens->fov_deg,
-            aspect);
-    case VD_LENS_OFF:
-    default:
-        return vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f,
-                                   lens->fov_deg, aspect);
-    }
-}
-
-vd_status vd_projector_reconfigure(
-    vd_projector *projector,
-    const vd_lens_config *lens,
-    float aspect)
-{
-    if (projector == NULL) return VD_INVALID;
-    *projector = vd_projector_init(lens, aspect);
-    return VD_OK;
-}
-
 static int projector_is_valid(const vd_projector *projector)
 {
     if (projector == NULL) return 0;
@@ -640,13 +589,13 @@ vd_status vd_projector_validate(const vd_projector *projector)
     return projector_is_valid(projector) ? VD_OK : VD_INVALID;
 }
 
-int vd_projector_uniforms(
+vd_status vd_projector_uniforms(
     const vd_projector *projector,
     vd_projection_uniforms *out)
 {
-    if (out == NULL) return 0;
+    if (out == NULL) return VD_INVALID;
     *out = (vd_projection_uniforms){ 0 };
-    if (!projector_is_valid(projector)) return 0;
+    if (!projector_is_valid(projector)) return VD_INVALID;
 
     out->aspect = projector->aspect;
     out->scale_a = projector->scale_a;
@@ -654,21 +603,7 @@ int vd_projector_uniforms(
     out->projection_a = (int)projector->projection_a;
     out->projection_b = (int)projector->projection_b;
     out->blend = projector->blend;
-    return 1;
-}
-
-float vd_projector_curvature(const vd_projector *projector)
-{
-    if (!projector_is_valid(projector)) return 0.0f;
-    float curvature_a =
-        ops_for(projector->projection_a)->info.curvature;
-    float curvature_b =
-        ops_for(projector->projection_b)->info.curvature;
-    if (projector->blend <= 0.0f) {
-        return curvature_a;
-    }
-    if (projector->blend >= 1.0f) return curvature_b;
-    return curvature_a + (curvature_b - curvature_a) * projector->blend;
+    return VD_OK;
 }
 
 static float active_scale(
@@ -1124,14 +1059,4 @@ vd_direct_support vd_projector_direct_support(const vd_projector *projector)
 {
     if (!projector_is_valid(projector)) return VD_DIRECT_NONE;
     return projector->direct_support;
-}
-
-int vd_projector_direct_supported(const vd_projector *projector)
-{
-    return vd_projector_direct_support(projector) == VD_DIRECT_FULL ? 1 : 0;
-}
-
-int vd_projector_direct_mapping_supported(const vd_projector *projector)
-{
-    return vd_projector_direct_support(projector) != VD_DIRECT_NONE ? 1 : 0;
 }

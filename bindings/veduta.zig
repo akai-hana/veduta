@@ -12,14 +12,10 @@ pub const c = @import("veduta_c");
 
 /// Projection kinds; values match the GLSL `ivec2 projections` indices.
 pub const Projection = c.vd_projection;
-/// Lens resolution modes.
-pub const LensMode = c.vd_lens_mode;
 /// Status codes returned by mapping functions.
 pub const Status = c.vd_status;
 /// Direct-raster support classification.
 pub const DirectSupport = c.vd_direct_support;
-/// Lens settings resolved by `c.vd_projector_init`.
-pub const LensConfig = c.vd_lens_config;
 /// Resolved projection state, cheap to copy and reuse.
 pub const Projector = c.vd_projector;
 /// Projection metadata from `c.vd_projection_info_get`.
@@ -43,10 +39,6 @@ pub const panini: Projection = c.VD_PANINI;
 pub const stereographic: Projection = c.VD_STEREOGRAPHIC;
 pub const mercator: Projection = c.VD_MERCATOR;
 pub const equirectangular: Projection = c.VD_EQUIRECTANGULAR;
-
-pub const lens_off: LensMode = c.VD_LENS_OFF;
-pub const lens_auto: LensMode = c.VD_LENS_AUTO;
-pub const lens_manual: LensMode = c.VD_LENS_MANUAL;
 
 pub const ok: Status = c.VD_OK;
 pub const behind: Status = c.VD_BEHIND;

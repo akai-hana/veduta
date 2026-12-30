@@ -28,7 +28,7 @@ MAIN_C = textwrap.dedent(
         vd_projector projector = vd_projector_auto(90.0f, 16.0f / 9.0f);
         if (vd_projector_validate(&projector) != VD_OK) return 1;
         vd_projection_uniforms u;
-        if (!vd_projector_uniforms(&projector, &u)) return 1;
+        if (vd_projector_uniforms(&projector, &u) != VD_OK) return 1;
         if (vd_projector_direct_support(&projector) != VD_DIRECT_FULL) return 1;
         float ray[3];
         if (vd_screen_to_ray(&projector, 0.0f, 0.0f, ray) != VD_OK) return 1;
