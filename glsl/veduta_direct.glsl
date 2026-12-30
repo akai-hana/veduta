@@ -1,3 +1,8 @@
+#if defined(GL_ES)
+precision highp float;
+precision highp int;
+#endif
+
 bool vd_n3(vec3 p, out vec3 n) {
     n = vec3(0.0);
     if (!vd_finite3(p)) return false;

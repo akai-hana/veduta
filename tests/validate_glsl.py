@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Validate the checked-in GLSL 330 snippets with glslangValidator."""
+"""Validate the checked-in GLSL snippets across supported GLSL targets."""
 
 from __future__ import annotations
 
@@ -42,33 +42,34 @@ def direct_source() -> str:
     return (GLSL / "veduta_direct.glsl").read_text(encoding="utf-8")
 
 
-def main() -> int:
-    try:
-        validator = find_validator()
-    except FileNotFoundError as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    if validator is None:
-        print(
-            "SKIP: glslangValidator/glslang not found; install glslang or set "
-            "GLSLANG_VALIDATOR",
-            file=sys.stderr,
+def fragment_source(version: str, vulkan: bool) -> str:
+    if vulkan:
+        declarations = (
+            "layout(set=0, binding=0) uniform Params {\n"
+            "    vec2 uNdc;\n"
+            "    float uAspect;\n"
+            "    float uScaleA;\n"
+            "    float uScaleB;\n"
+            "    ivec2 uProj;\n"
+            "    float uBlend;\n"
+            "};\n"
+            "layout(location=0) out vec4 fragColor;\n"
         )
-        return 0
-
-    ray = ray_source()
-    direct = direct_source()
-    fragment = (
-        "#version 330 core\n"
-        + ray
+    else:
+        declarations = (
+            "uniform vec2 uNdc;\n"
+            "uniform float uAspect;\n"
+            "uniform float uScaleA;\n"
+            "uniform float uScaleB;\n"
+            "uniform ivec2 uProj;\n"
+            "uniform float uBlend;\n"
+            "out vec4 fragColor;\n"
+        )
+    return (
+        version
+        + ray_source()
         + "\n"
-        + "uniform vec2 uNdc;\n"
-        + "uniform float uAspect;\n"
-        + "uniform float uScaleA;\n"
-        + "uniform float uScaleB;\n"
-        + "uniform ivec2 uProj;\n"
-        + "uniform float uBlend;\n"
-        + "out vec4 fragColor;\n"
+        + declarations
         + "void main() {\n"
         + "    vdProjectorUniforms u = vdProjectorUniforms(\n"
         + "        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);\n"
@@ -83,20 +84,40 @@ def main() -> int:
         + "                                depth_ok ? 0.0 : 1.0), 1.0);\n"
         + "}\n"
     )
-    vertex = (
-        "#version 330 core\n"
-        + ray
+
+
+def vertex_source(version: str, vulkan: bool) -> str:
+    if vulkan:
+        declarations = (
+            "layout(set=0, binding=0) uniform Params {\n"
+            "    vec3 uViewPos;\n"
+            "    float uAspect;\n"
+            "    float uScaleA;\n"
+            "    float uScaleB;\n"
+            "    ivec2 uProj;\n"
+            "    float uBlend;\n"
+            "    float uNear;\n"
+            "    float uFar;\n"
+            "};\n"
+        )
+    else:
+        declarations = (
+            "uniform vec3 uViewPos;\n"
+            "uniform float uAspect;\n"
+            "uniform float uScaleA;\n"
+            "uniform float uScaleB;\n"
+            "uniform ivec2 uProj;\n"
+            "uniform float uBlend;\n"
+            "uniform float uNear;\n"
+            "uniform float uFar;\n"
+        )
+    return (
+        version
+        + ray_source()
         + "\n"
-        + direct
+        + direct_source()
         + "\n"
-        + "uniform vec3 uViewPos;\n"
-        + "uniform float uAspect;\n"
-        + "uniform float uScaleA;\n"
-        + "uniform float uScaleB;\n"
-        + "uniform ivec2 uProj;\n"
-        + "uniform float uBlend;\n"
-        + "uniform float uNear;\n"
-        + "uniform float uFar;\n"
+        + declarations
         + "void main() {\n"
         + "    vdProjectorUniforms u = vdProjectorUniforms(\n"
         + "        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);\n"
@@ -108,17 +129,60 @@ def main() -> int:
         + "}\n"
     )
 
+
+def main() -> int:
+    try:
+        validator = find_validator()
+    except FileNotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if validator is None:
+        print(
+            "SKIP: glslangValidator/glslang not found; install glslang or set "
+            "GLSLANG_VALIDATOR",
+            file=sys.stderr,
+        )
+        return 0
+
+    targets = (
+        ("GLSL 330 core", "#version 330 core\n", None),
+        ("GLSL ES 300", "#version 300 es\n", None),
+        ("GLSL 450 core", "#version 450 core\n", None),
+        ("GLSL 450 Vulkan", "#version 450\n", "vulkan1.0"),
+    )
+    validated = 0
     with tempfile.TemporaryDirectory(prefix="veduta-glsl-") as tmp:
         tmp_dir = pathlib.Path(tmp)
-        shaders = (
-            ("veduta_ray.frag", fragment),
-            ("veduta_direct.vert", vertex),
-        )
-        for name, source in shaders:
-            shader = tmp_dir / name
-            shader.write_text(source, encoding="utf-8")
-            subprocess.run([validator, str(shader)], check=True)
-    print("GLSL snippets validated")
+        for label, version, vulkan_env in targets:
+            vulkan = vulkan_env is not None
+            shaders = (
+                ("veduta_ray.frag", fragment_source(version, vulkan)),
+                ("veduta_direct.vert", vertex_source(version, vulkan)),
+            )
+            for name, source in shaders:
+                shader = tmp_dir / name
+                shader.write_text(source, encoding="utf-8")
+                command = [validator]
+                if vulkan:
+                    command += [
+                        "-V",
+                        "--target-env",
+                        vulkan_env,
+                        "-o",
+                        str(tmp_dir / f"{name}.spv"),
+                    ]
+                command.append(str(shader))
+                result = subprocess.run(command, capture_output=True, text=True)
+                if result.returncode != 0:
+                    print(
+                        f"GLSL validation failed for {label} ({name}):",
+                        file=sys.stderr,
+                    )
+                    print(result.stdout, file=sys.stderr)
+                    print(result.stderr, file=sys.stderr)
+                    return 1
+                validated += 1
+    print(f"GLSL snippets validated for {len(targets)} targets ({validated} shaders)")
     return 0
 
 

@@ -4,7 +4,7 @@
 .Os
 .Sh NAME
 .Nm veduta
-.Nd nonlinear camera projections for C99 and GLSL 330
+.Nd nonlinear camera projections for C99 and GLSL
 .Sh SYNOPSIS
 .In veduta.h
 .Pp
@@ -57,7 +57,8 @@
 .Sh DESCRIPTION
 Veduta is a small, dependency-free, allocation-free C99 library for nonlinear
 camera projections.
-It provides CPU mapping and matching GLSL 330 snippets for rectilinear,
+It provides CPU mapping and matching GLSL 330, GLSL ES 300, and GLSL 450
+snippets for rectilinear,
 Panini, stereographic, Mercator, equirectangular, equidistant fisheye, and
 equisolid fisheye projections, plus ray-space blending between any two
 projections.
@@ -902,7 +903,7 @@ behind or invalid vertex.
 Projection metadata curvature is only a relative tessellation hint.
 .Sh GLSL SNIPPETS
 .Fn vd_glsl_ray
-returns the GLSL 330 inverse-mapping snippet, including shared constant
+returns the GLSL inverse-mapping snippet, including shared constant
 definitions, the
 .Vt vdProjectorUniforms
 structure, depth-range helpers, inverse helpers, a checked inverse, and a
@@ -1246,9 +1247,11 @@ void main() {
 .Ed
 .Sh STANDARDS
 The C API requires C99 with standard math functions and IEEE 754 semantics.
-The generated snippets target GLSL 330.
+The generated snippets target GLSL 330 core, GLSL ES 300 (WebGL2), and
+GLSL 450 including Vulkan SPIR-V compilation. They declare highp float/int
+precision qualifiers when GL_ES is defined.
 .Sh HISTORY
-Veduta 4.2.0 is the current release.
+Veduta 4.3.0 is the current release.
 This release adds equidistant and equisolid fisheye projections with matching
 CPU and GLSL forward/inverse mapping, FOV conversions, and metadata.
 Veduta 4.1.0 added depth-range helpers and clip entry points for both OpenGL

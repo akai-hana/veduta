@@ -88,7 +88,7 @@
 
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Veduta - nonlinear camera projections for C99 and GLSL 330.
+ * Veduta - nonlinear camera projections for C99 and GLSL 330/ES 300/450.
  *
  * Conventions: display NDC is OpenGL style (x right, y up); camera-local/view
  * space has z backward (forward is -z). Angles are degrees; horizontal FOV
@@ -123,7 +123,7 @@ extern "C" {
 #endif
 
 #define VD_VERSION_MAJOR 4
-#define VD_VERSION_MINOR 2
+#define VD_VERSION_MINOR 3
 #define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */
@@ -387,7 +387,8 @@ VD_API vd_direct_support vd_projector_direct_support(
     const vd_projector *projector);
 
 /*
- * GLSL 330 snippets (state passed explicitly, no uniforms):
+ * GLSL 330/ES 300/450 snippets (state passed explicitly, no uniforms;
+ * the snippets add highp precision qualifiers when GL_ES is defined):
  *
  * vd_glsl_ray() defines:
  *   struct vdProjectorUniforms {
@@ -1902,7 +1903,11 @@ static const char glsl_ray_source[] = {
     'e',' ','V','D','_','I','N','T','E','R','N','A','L','_','D','I','R','E',
     'C','T','_','R','O','U','N','D','T','R','I','P','_','T','O','L',' ','2',
     'e','-','3','f','\n','\n','#','e','n','d','i','f',' ','/','*',' ','V','E',
-    'D','U','T','A','_','D','E','F','S','_','I','N','C',' ','*','/','\n','b',
+    'D','U','T','A','_','D','E','F','S','_','I','N','C',' ','*','/','\n','#',
+    'i','f',' ','d','e','f','i','n','e','d','(','G','L','_','E','S',')','\n',
+    'p','r','e','c','i','s','i','o','n',' ','h','i','g','h','p',' ','f','l',
+    'o','a','t',';','\n','p','r','e','c','i','s','i','o','n',' ','h','i','g',
+    'h','p',' ','i','n','t',';','\n','#','e','n','d','i','f','\n','\n','b',
     'o','o','l',' ','v','d','_','f','i','n','i','t','e','(','f','l','o','a',
     't',' ','x',')',' ','{',' ','r','e','t','u','r','n',' ','!','i','s','n',
     'a','n','(','x',')',' ','&','&',' ','!','i','s','i','n','f','(','x',')',
@@ -2281,6 +2286,10 @@ static const char glsl_ray_source[] = {
 };
 
 static const char glsl_direct_source[] = {
+    '#','i','f',' ','d','e','f','i','n','e','d','(','G','L','_','E','S',')',
+    '\n','p','r','e','c','i','s','i','o','n',' ','h','i','g','h','p',' ','f',
+    'l','o','a','t',';','\n','p','r','e','c','i','s','i','o','n',' ','h','i',
+    'g','h','p',' ','i','n','t',';','\n','#','e','n','d','i','f','\n','\n',
     'b','o','o','l',' ','v','d','_','n','3','(','v','e','c','3',' ','p',',',
     ' ','o','u','t',' ','v','e','c','3',' ','n',')',' ','{','\n',' ',' ',' ',
     ' ','n',' ','=',' ','v','e','c','3','(','0','.','0',')',';','\n',' ',' ',

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Veduta - nonlinear camera projections for C99 and GLSL 330.
+ * Veduta - nonlinear camera projections for C99 and GLSL 330/ES 300/450.
  *
  * Conventions: display NDC is OpenGL style (x right, y up); camera-local/view
  * space has z backward (forward is -z). Angles are degrees; horizontal FOV
@@ -36,7 +36,7 @@ extern "C" {
 #endif
 
 #define VD_VERSION_MAJOR 4
-#define VD_VERSION_MINOR 2
+#define VD_VERSION_MINOR 3
 #define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */
@@ -300,7 +300,8 @@ VD_API vd_direct_support vd_projector_direct_support(
     const vd_projector *projector);
 
 /*
- * GLSL 330 snippets (state passed explicitly, no uniforms):
+ * GLSL 330/ES 300/450 snippets (state passed explicitly, no uniforms;
+ * the snippets add highp precision qualifiers when GL_ES is defined):
  *
  * vd_glsl_ray() defines:
  *   struct vdProjectorUniforms {

@@ -1,3 +1,8 @@
+#if defined(GL_ES)
+precision highp float;
+precision highp int;
+#endif
+
 bool vd_finite(float x) { return !isnan(x) && !isinf(x); }
 bool vd_finite3(vec3 v) {
     return vd_finite(v.x) && vd_finite(v.y) && vd_finite(v.z);

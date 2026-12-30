@@ -11,7 +11,7 @@
 ---
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections.
-It provides CPU projection math and matching GLSL 330 snippets for rectilinear,
+It provides CPU projection math and matching GLSL 330/ES 300/450 snippets for rectilinear,
 Panini, stereographic, Mercator, equirectangular, equidistant fisheye, and
 equisolid fisheye projections, with smooth blending between any two projections.
 
@@ -171,7 +171,8 @@ int main(void)
 ## Minimal GLSL example
 
 Concatenate the strings returned by `vd_glsl_ray()` and `vd_glsl_direct()` into
-a GLSL 330 shader. The snippets declare no uniforms; upload the fields from
+a GLSL 330, GLSL ES 300 (WebGL2), or GLSL 450/Vulkan shader. The snippets
+declare no uniforms; upload the fields from
 `vd_projection_uniforms` yourself. The snapshot struct and all helpers are
 defined by the snippets.
 
