@@ -71,6 +71,14 @@ def main() -> int:
         "vd_screen_to_ray_checked",
         "vd_project_direction_checked",
         "vd_project_clip_checked",
+        "vd_project_clip_range",
+        "vd_project_clip_range_checked",
+        "vd_depth_to_clip_z",
+        "vd_depth_to_ndc_z",
+        "vd_depth_range",
+        "vd_direct_clip_range",
+        "VD_DEPTH_OPENGL",
+        "VD_DEPTH_ZERO_TO_ONE",
         "vdProjectorUniforms",
     ):
         if symbol not in header_text:

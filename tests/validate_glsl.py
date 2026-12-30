@@ -73,7 +73,14 @@ def main() -> int:
         + "    vdProjectorUniforms u = vdProjectorUniforms(\n"
         + "        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);\n"
         + "    vec3 ray = vd_screen_to_ray(uNdc, u);\n"
-        + "    fragColor = vec4(ray, 1.0);\n"
+        + "    float clip_z = 0.0, ndc_z = 0.0;\n"
+        + "    bool depth_ok =\n"
+        + "        vd_depth_to_clip_z(VD_DEPTH_RANGE_OPENGL,\n"
+        + "                           1.0, 0.1, 100.0, clip_z) &&\n"
+        + "        vd_depth_to_ndc_z(VD_DEPTH_RANGE_ZERO_TO_ONE,\n"
+        + "                          1.0, 0.1, 100.0, ndc_z);\n"
+        + "    fragColor = vec4(ray + vec3(clip_z, ndc_z,\n"
+        + "                                depth_ok ? 0.0 : 1.0), 1.0);\n"
         + "}\n"
     )
     vertex = (
@@ -95,7 +102,9 @@ def main() -> int:
         + "        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);\n"
         + "    vec3 dir = vec3(0.0, 0.0, -1.0);\n"
         + "    vec2 ndc = vd_forward_ndc(dir, u);\n"
-        + "    gl_Position = vd_direct_clip(vec3(ndc, -1.0), u, uNear, uFar);\n"
+        + "    gl_Position = vd_direct_clip_range(\n"
+        + "        vec3(ndc, -1.0), u, uNear, uFar,\n"
+        + "        VD_DEPTH_RANGE_ZERO_TO_ONE);\n"
         + "}\n"
     )
 

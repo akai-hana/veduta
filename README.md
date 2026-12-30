@@ -172,7 +172,11 @@ void main()
 ```
 
 Use `vd_forward_ndc_checked` / `vd_direct_clip_checked` when a failure must be
-distinguished from a legitimate zero NDC or clip result. See [veduta(3)](man/veduta.3)
+distinguished from a legitimate zero NDC or clip result. Clip helpers always
+use right-up x/y orientation; use `vd_project_clip_range` or
+`vd_direct_clip_range` to select `VD_DEPTH_OPENGL` (`[-1, 1]`) or
+`VD_DEPTH_ZERO_TO_ONE` (`[0, 1]`) independently of the core mapping. Flip
+y separately for y-down render targets. See [veduta(3)](man/veduta.3)
 for the full blend equation, Newton limits, failure sentinels, and projection
 definitions.
 

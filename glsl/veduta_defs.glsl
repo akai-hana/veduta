@@ -25,6 +25,11 @@
 #define VD_PROJ_EQUIRECTANGULAR 4
 #define VD_PROJ_COUNT 5
 
+/* Clip-space normalized depth conventions (shared with GLSL). */
+#define VD_DEPTH_RANGE_OPENGL 0
+#define VD_DEPTH_RANGE_ZERO_TO_ONE 1
+#define VD_DEPTH_RANGE_COUNT 2
+
 /* Per-projection maximum horizontal FOV (degrees). */
 #define VD_PROJ_MAX_HFOV_RECTILINEAR 178.0f
 #define VD_PROJ_MAX_HFOV_PANINI 358.0f

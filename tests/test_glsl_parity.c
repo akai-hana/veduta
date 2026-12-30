@@ -197,6 +197,7 @@ static GLuint make_program(void)
         "uniform float uBlend;\n"
         "uniform float uNear;\n"
         "uniform float uFar;\n"
+        "uniform int uDepthRange;\n"
         "out vec4 fragColor;\n"
         "void main() {\n"
         "    vdProjectorUniforms u = vdProjectorUniforms(\n"
@@ -217,11 +218,28 @@ static GLuint make_program(void)
         "        vec2 ndc;\n"
         "        bool ok = vd_forward_ndc_checked(uDir, u, ndc);\n"
         "        fragColor = vec4(ok ? ndc : vec2(0.0), 0.0, 0.0);\n"
-        "    } else {\n"
+        "    } else if (uMode == 5) {\n"
         "        vec4 clip;\n"
         "        bool ok = vd_direct_clip_checked(\n"
         "            uViewPos, u, uNear, uFar, clip);\n"
         "        fragColor = ok ? clip : vec4(0.0);\n"
+        "    } else if (uMode == 6) {\n"
+        "        fragColor = vd_direct_clip_range(\n"
+        "            uViewPos, u, uNear, uFar, uDepthRange);\n"
+        "    } else if (uMode == 7) {\n"
+        "        vec4 clip;\n"
+        "        bool ok = vd_direct_clip_range_checked(\n"
+        "            uViewPos, u, uNear, uFar, uDepthRange, clip);\n"
+        "        fragColor = ok ? clip : vec4(0.0);\n"
+        "    } else {\n"
+        "        float clip_z = 0.0, ndc_z = 0.0;\n"
+        "        bool ok1 = vd_depth_to_clip_z(\n"
+        "            uDepthRange, -uViewPos.z, uNear, uFar, clip_z);\n"
+        "        bool ok2 = vd_depth_to_ndc_z(\n"
+        "            uDepthRange, -uViewPos.z, uNear, uFar, ndc_z);\n"
+        "        fragColor = vec4(ok1 ? clip_z : 0.0,\n"
+        "                         ok2 ? ndc_z : 0.0,\n"
+        "                         (ok1 && ok2) ? 1.0 : 0.0, 0.0);\n"
         "    }\n"
         "}\n";
 
@@ -288,6 +306,7 @@ typedef struct Renderer {
     GLint blend;
     GLint near_plane;
     GLint far_plane;
+    GLint depth_range;
     int checked;
 } Renderer;
 
@@ -308,10 +327,11 @@ static int renderer_init(Renderer *r)
     r->blend = glGetUniformLocation(r->program, "uBlend");
     r->near_plane = glGetUniformLocation(r->program, "uNear");
     r->far_plane = glGetUniformLocation(r->program, "uFar");
+    r->depth_range = glGetUniformLocation(r->program, "uDepthRange");
     if (r->mode < 0 || r->ndc < 0 || r->dir < 0 || r->view_pos < 0 ||
         r->aspect < 0 || r->scale_a < 0 || r->scale_b < 0 ||
         r->proj < 0 || r->blend < 0 ||
-        r->near_plane < 0 || r->far_plane < 0) {
+        r->near_plane < 0 || r->far_plane < 0 || r->depth_range < 0) {
         fprintf(stderr, "missing GLSL uniform location\n");
         return 0;
     }
@@ -359,7 +379,7 @@ static void renderer_upload_uniforms(
 static void renderer_upload_lens(const Renderer *r, const vd_projector *p)
 {
     vd_projection_uniforms u;
-    if (!vd_projector_uniforms(p, &u)) {
+    if (vd_projector_uniforms(p, &u) != VD_OK) {
         fprintf(stderr, "failed to build uniforms for valid projector\n");
         failures++;
         return;
@@ -449,6 +469,85 @@ static void check_clip(const Renderer *r, const vd_projector *p,
     check_close_vec4(label, expected, actual);
 }
 
+static void check_clip_range(const Renderer *r, const vd_projector *p,
+                             const float pos[3], float near_plane,
+                             float far_plane, vd_depth_range depth_range,
+                             const char *label)
+{
+    float expected[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (r->checked) {
+        vd_project_clip_range_checked(p, pos[0], pos[1], pos[2],
+                                      near_plane, far_plane, depth_range,
+                                      expected);
+    } else {
+        vd_project_clip_range(p, pos[0], pos[1], pos[2],
+                              near_plane, far_plane, depth_range, expected);
+    }
+
+    glUniform1i(r->mode, r->checked ? 7 : 6);
+    glUniform3f(r->view_pos, pos[0], pos[1], pos[2]);
+    glUniform1f(r->near_plane, near_plane);
+    glUniform1f(r->far_plane, far_plane);
+    glUniform1i(r->depth_range, (GLint)depth_range);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    float actual[4];
+    renderer_read(actual);
+    check_close_vec4(label, expected, actual);
+}
+
+static void check_depth_helper(const Renderer *r, float depth,
+                               float near_plane, float far_plane,
+                               vd_depth_range depth_range,
+                               const char *label)
+{
+    float clip_z = 0.0f, ndc_z = 0.0f;
+    vd_status s1 = vd_depth_to_clip_z(
+        depth_range, depth, near_plane, far_plane, &clip_z);
+    vd_status s2 = vd_depth_to_ndc_z(
+        depth_range, depth, near_plane, far_plane, &ndc_z);
+    float expected[4] = {
+        clip_z, ndc_z, (s1 == VD_OK && s2 == VD_OK) ? 1.0f : 0.0f, 0.0f
+    };
+
+    glUniform1i(r->mode, 8);
+    glUniform3f(r->view_pos, 0.0f, 0.0f, -depth);
+    glUniform1f(r->near_plane, near_plane);
+    glUniform1f(r->far_plane, far_plane);
+    glUniform1i(r->depth_range, (GLint)depth_range);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    float actual[4];
+    renderer_read(actual);
+    check_close_vec4(label, expected, actual);
+}
+
+static void run_depth_cases(const Renderer *r)
+{
+    const float depths[] = { 0.1f, 0.5f, 1.0f, 10.0f, 100.0f, 0.0f,
+                             -1.0f, NAN, INFINITY };
+    const struct {
+        float near_plane;
+        float far_plane;
+    } planes[] = {
+        { 0.1f, 100.0f }, { 1.0f, 10.0f }, { 0.1f, 0.1f },
+        { 0.1f, 0.0f }, { 0.0f, 100.0f }, { NAN, 100.0f },
+        { 0.1f, INFINITY },
+    };
+    const vd_depth_range ranges[] = {
+        VD_DEPTH_OPENGL, VD_DEPTH_ZERO_TO_ONE, (vd_depth_range)9
+    };
+    char label[160];
+    for (size_t ri = 0; ri < sizeof(ranges) / sizeof(ranges[0]); ri++) {
+        for (size_t pi = 0; pi < sizeof(planes) / sizeof(planes[0]); pi++) {
+            for (size_t di = 0; di < sizeof(depths) / sizeof(depths[0]); di++) {
+                snprintf(label, sizeof(label), "depth[%zu,%zu,%zu]",
+                         ri, pi, di);
+                check_depth_helper(r, depths[di], planes[pi].near_plane,
+                                   planes[pi].far_plane, ranges[ri], label);
+            }
+        }
+    }
+}
+
 static void run_cases(const Renderer *r, const vd_projector *p,
                       const char *name)
 {
@@ -536,6 +635,26 @@ static void run_cases(const Renderer *r, const vd_projector *p,
                    plane_samples[i].near_plane, plane_samples[i].far_plane,
                    label);
     }
+
+    const vd_depth_range ranges[] = {
+        VD_DEPTH_OPENGL, VD_DEPTH_ZERO_TO_ONE
+    };
+    for (size_t ri = 0; ri < sizeof(ranges) / sizeof(ranges[0]); ri++) {
+        for (size_t i = 0; i < sizeof(pos_samples) / sizeof(pos_samples[0]); i++) {
+            snprintf(label, sizeof(label), "%s range_clip[%zu,%zu]",
+                     name, ri, i);
+            check_clip_range(r, p, pos_samples[i], 0.1f, 100.0f,
+                             ranges[ri], label);
+        }
+        for (size_t i = 0; i < sizeof(plane_samples) / sizeof(plane_samples[0]); i++) {
+            snprintf(label, sizeof(label), "%s range_planes[%zu,%zu]",
+                     name, ri, i);
+            check_clip_range(r, p, center_pos,
+                             plane_samples[i].near_plane,
+                             plane_samples[i].far_plane,
+                             ranges[ri], label);
+        }
+    }
 }
 
 int main(void)
@@ -573,6 +692,8 @@ int main(void)
         glfwTerminate();
         return 1;
     }
+
+    run_depth_cases(&renderer);
 
     const float aspect = 16.0f / 9.0f;
     struct {

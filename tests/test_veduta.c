@@ -1016,6 +1016,90 @@ static void test_direct_support(void)
     CHECK(vd_projector_direct_support(NULL) == VD_DIRECT_NONE);
 }
 
+static void test_depth_helpers(void)
+{
+    const float near_plane = 0.1f;
+    const float far_plane = 100.0f;
+    const float c[2] = { 0.5f, 5.0f };
+    const vd_depth_range ranges[2] = {
+        VD_DEPTH_OPENGL, VD_DEPTH_ZERO_TO_ONE
+    };
+    for (size_t ri = 0; ri < 2; ri++) {
+        const vd_depth_range range = ranges[ri];
+        const float near_ndc = range == VD_DEPTH_OPENGL ? -1.0f : 0.0f;
+        const float far_ndc = 1.0f;
+        float clip_z = 7.0f, ndc_z = 7.0f;
+        CHECK(vd_depth_to_clip_z(range, near_plane, near_plane, far_plane,
+                                 &clip_z) == VD_OK);
+        CHECK_NEAR(clip_z / near_plane, near_ndc, 1e-5);
+        CHECK(vd_depth_to_ndc_z(range, near_plane, near_plane, far_plane,
+                                &ndc_z) == VD_OK);
+        CHECK_NEAR(ndc_z, near_ndc, 1e-5);
+
+        CHECK(vd_depth_to_clip_z(range, far_plane, near_plane, far_plane,
+                                 &clip_z) == VD_OK);
+        CHECK_NEAR(clip_z / far_plane, far_ndc, 1e-5);
+        CHECK(vd_depth_to_ndc_z(range, far_plane, near_plane, far_plane,
+                                &ndc_z) == VD_OK);
+        CHECK_NEAR(ndc_z, far_ndc, 1e-5);
+
+        CHECK(vd_depth_to_clip_z(range, c[0], near_plane, far_plane,
+                                 &clip_z) == VD_OK);
+        float expected = range == VD_DEPTH_OPENGL
+            ? (far_plane + near_plane) / (far_plane - near_plane) -
+              2.0f * far_plane * near_plane /
+                  (c[0] * (far_plane - near_plane))
+            : far_plane * (c[0] - near_plane) /
+                  (c[0] * (far_plane - near_plane));
+        CHECK_NEAR(clip_z / c[0], expected, 1e-5);
+        CHECK(vd_depth_to_ndc_z(range, c[0], near_plane, far_plane,
+                                &ndc_z) == VD_OK);
+        CHECK_NEAR(ndc_z, expected, 1e-5);
+    }
+
+    float out = 7.0f;
+    CHECK(vd_depth_to_clip_z(VD_DEPTH_OPENGL, 1.0f, near_plane, far_plane,
+                             NULL) == VD_INVALID);
+    CHECK(vd_depth_to_ndc_z(VD_DEPTH_OPENGL, 1.0f, near_plane, far_plane,
+                            NULL) == VD_INVALID);
+    const float bad_depths[] = { 0.0f, -1.0f, NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < sizeof(bad_depths) / sizeof(bad_depths[0]); i++) {
+        out = 7.0f;
+        CHECK(vd_depth_to_clip_z(VD_DEPTH_ZERO_TO_ONE, bad_depths[i],
+                                 near_plane, far_plane, &out) == VD_INVALID);
+        CHECK_NEAR(out, 0.0, 0.0);
+        out = 7.0f;
+        CHECK(vd_depth_to_ndc_z(VD_DEPTH_ZERO_TO_ONE, bad_depths[i],
+                                near_plane, far_plane, &out) == VD_INVALID);
+        CHECK_NEAR(out, 0.0, 0.0);
+    }
+    const float bad_planes[][2] = {
+        { 0.0f, far_plane }, { -0.1f, far_plane },
+        { far_plane, far_plane }, { far_plane, near_plane },
+        { NAN, far_plane }, { near_plane, NAN },
+        { INFINITY, far_plane }, { near_plane, INFINITY },
+    };
+    for (size_t i = 0; i < sizeof(bad_planes) / sizeof(bad_planes[0]); i++) {
+        out = 7.0f;
+        CHECK(vd_depth_to_clip_z(VD_DEPTH_OPENGL, 1.0f,
+                                 bad_planes[i][0], bad_planes[i][1],
+                                 &out) == VD_INVALID);
+        CHECK_NEAR(out, 0.0, 0.0);
+    }
+    out = 7.0f;
+    CHECK(vd_depth_to_clip_z((vd_depth_range)9, 1.0f, near_plane, far_plane,
+                             &out) == VD_INVALID);
+    CHECK_NEAR(out, 0.0, 0.0);
+    out = 7.0f;
+    CHECK(vd_depth_to_ndc_z((vd_depth_range)9, 1.0f, near_plane, far_plane,
+                            &out) == VD_INVALID);
+    CHECK_NEAR(out, 0.0, 0.0);
+    out = 7.0f;
+    CHECK(vd_depth_to_clip_z(VD_DEPTH_OPENGL, 3.4e38f, near_plane, far_plane,
+                             &out) == VD_INVALID);
+    CHECK_NEAR(out, 0.0, 0.0);
+}
+
 static void test_clip(void)
 {
     const float aspect = 16.0f / 9.0f;
@@ -1087,6 +1171,68 @@ static void test_clip(void)
               bad_points[i][2], 0.1f, 100.0f, clip) == VD_INVALID);
         CHECK_ZERO4(clip);
     }
+
+    const vd_depth_range ranges[2] = {
+        VD_DEPTH_OPENGL, VD_DEPTH_ZERO_TO_ONE
+    };
+    for (size_t i = 0; i < 2; i++) {
+        float clip[4];
+        vd_status state = vd_project_clip_range(
+            &p, 0.0f, 0.0f, -near_plane, near_plane, far_plane,
+            ranges[i], clip);
+        CHECK(state == VD_OK);
+        if (state == VD_OK) {
+            float expected = ranges[i] == VD_DEPTH_OPENGL ? -1.0f : 0.0f;
+            CHECK_NEAR(clip[2] / clip[3], expected, 1e-4);
+        }
+        state = vd_project_clip_range(
+            &p, 0.0f, 0.0f, -far_plane, near_plane, far_plane,
+            ranges[i], clip);
+        CHECK(state == VD_OK);
+        if (state == VD_OK) CHECK_NEAR(clip[2] / clip[3], 1.0f, 1e-4);
+
+        /* x right, y up is preserved for every depth range. */
+        state = vd_project_clip_range(
+            &p, 1.0f, 2.0f, -10.0f, near_plane, far_plane,
+            ranges[i], clip);
+        CHECK(state == VD_OK);
+        if (state == VD_OK) {
+            CHECK(clip[0] > 0.0f && clip[1] > 0.0f);
+            float ndc_z;
+            CHECK(vd_depth_to_ndc_z(ranges[i], 10.0f, near_plane, far_plane,
+                                    &ndc_z) == VD_OK);
+            CHECK_NEAR(clip[2] / clip[3], ndc_z, 1e-4);
+        }
+
+        clip[0] = clip[1] = clip[2] = clip[3] = 7.0f;
+        state = vd_project_clip_range(
+            &p, 0.0f, 0.0f, -1.0f, near_plane, far_plane,
+            ranges[i], clip);
+        CHECK(state == VD_OK);
+        if (state == VD_OK) {
+            CHECK_NEAR(clip[0], 0.0, 1e-6);
+            CHECK_NEAR(clip[1], 0.0, 1e-6);
+        }
+    }
+
+    float clip[4] = { 7.0f, 7.0f, 7.0f, 7.0f };
+    CHECK(vd_project_clip_range(&p, 0.0f, 0.0f, -1.0f, near_plane, far_plane,
+                                (vd_depth_range)9, clip) == VD_INVALID);
+    CHECK_ZERO4(clip);
+    clip[0] = clip[1] = clip[2] = clip[3] = 7.0f;
+    CHECK(vd_project_clip_range_checked(
+              &p, 0.0f, 0.0f, -1.0f, near_plane, far_plane,
+              VD_DEPTH_ZERO_TO_ONE, clip) == VD_OK);
+    vd_projector bad = p;
+    bad.blend = -1.0f;
+    clip[0] = clip[1] = clip[2] = clip[3] = 7.0f;
+    CHECK(vd_project_clip_range_checked(
+              &bad, 0.0f, 0.0f, -1.0f, near_plane, far_plane,
+              VD_DEPTH_ZERO_TO_ONE, clip) == VD_INVALID);
+    CHECK_ZERO4(clip);
+    CHECK(vd_project_clip_range_checked(
+              &p, 0.0f, 0.0f, -1.0f, near_plane, far_plane,
+              VD_DEPTH_ZERO_TO_ONE, NULL) == VD_INVALID);
 }
 
 static void test_invalid(void)
@@ -1137,10 +1283,14 @@ static void test_glsl(void)
     CHECK(strstr(ray, "vd_screen_to_ray_checked") != NULL);
     CHECK(strstr(ray, "vd_screen_to_ray") != NULL);
     CHECK(strstr(ray, "vd_inverse_unorm") != NULL);
+    CHECK(strstr(ray, "vd_depth_to_clip_z") != NULL);
+    CHECK(strstr(ray, "vd_depth_to_ndc_z") != NULL);
     CHECK(strstr(ray, "vec3(0.0)") != NULL);
     CHECK(strstr(direct, "vd_forward_ndc_checked") != NULL);
     CHECK(strstr(direct, "vd_forward_ndc") != NULL);
     CHECK(strstr(direct, "vd_direct_clip_checked") != NULL);
+    CHECK(strstr(direct, "vd_direct_clip_range_checked") != NULL);
+    CHECK(strstr(direct, "vd_direct_clip_range") != NULL);
     CHECK(strstr(direct, "vd_direct_clip") != NULL);
     CHECK(strstr(direct, "vec4(0.0)") != NULL);
     CHECK(strstr(ray, "uniform ") == NULL);
@@ -1162,6 +1312,7 @@ int main(void)
     test_forward_statuses();
     test_magnitude_invariance();
     test_direct_support();
+    test_depth_helpers();
     test_clip();
     test_invalid();
     test_glsl();

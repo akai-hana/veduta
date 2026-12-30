@@ -35,6 +35,14 @@
 .Ft vd_status
 .Fn vd_project_direction_checked "const vd_projector *projector" "float x" "float y" "float z" "float *out_ndc_x" "float *out_ndc_y"
 .Ft vd_status
+.Fn vd_depth_to_clip_z "vd_depth_range depth_range" "float depth" "float near_plane" "float far_plane" "float *out_clip_z"
+.Ft vd_status
+.Fn vd_depth_to_ndc_z "vd_depth_range depth_range" "float depth" "float near_plane" "float far_plane" "float *out_ndc_z"
+.Ft vd_status
+.Fn vd_project_clip_range "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "vd_depth_range depth_range" "float out_clip_xyzw[4]"
+.Ft vd_status
+.Fn vd_project_clip_range_checked "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "vd_depth_range depth_range" "float out_clip_xyzw[4]"
+.Ft vd_status
 .Fn vd_project_clip "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "float out_clip_xyzw[4]"
 .Ft vd_status
 .Fn vd_project_clip_checked "const vd_projector *projector" "float view_x" "float view_y" "float view_z" "float near_plane" "float far_plane" "float out_clip_xyzw[4]"
@@ -89,6 +97,24 @@ up, and
 .Em z
 backward; the camera looks along
 .Em -z .
+Core direction-to-NDC mapping is depth-convention-neutral.
+.It
+Clip helpers always preserve
+.Em x
+right and
+.Em y
+up regardless of the selected depth range.
+Renderers with a y-down target must flip separately.
+The
+.Vt vd_depth_range
+argument selects only the normalized depth convention:
+.Dv VD_DEPTH_OPENGL
+maps near/far to
+.Li -1/+1
+in normalized device space, while
+.Dv VD_DEPTH_ZERO_TO_ONE
+maps near/far to
+.Li 0/1 .
 .It
 Angles are in degrees and horizontal FOV describes display width.
 Display aspect scales the vertical NDC extent:
@@ -142,6 +168,10 @@ is 5.
 360 degrees.
 .It Dv VD_INFO_SEAM , Dv VD_INFO_ANTIPODE , Dv VD_INFO_POLES
 Projection metadata flag bits 1, 2, and 4.
+.It Dv VD_DEPTH_RANGE_OPENGL , Dv VD_DEPTH_RANGE_ZERO_TO_ONE
+Shared depth-range identifiers 0 and 1;
+.Dv VD_DEPTH_RANGE_COUNT
+is 2.
 .It Dv VD_AUTO_RECTILINEAR_MAX_HFOV
 90 degrees.
 .It Dv VD_AUTO_PANINI_MAX_HFOV
@@ -199,6 +229,15 @@ is rejected in projector validation.
 (non-positive view depth), or
 .Dv VD_INVALID
 (bad input, projector, domain, seam, singularity, or failed solve).
+.It Vt vd_depth_range
+Selects clip-space normalized depth:
+.Dv VD_DEPTH_OPENGL
+(0; normalized depth
+.Li [ -1 , 1 ] )
+or
+.Dv VD_DEPTH_ZERO_TO_ONE
+(1; normalized depth
+.Li [0, 1] ) .
 .It Vt vd_direct_support
 .Dv VD_DIRECT_NONE
 (0; sampled mapping is not safe),
@@ -604,12 +643,41 @@ finitely through
 .Fn vd_project_direction ;
 that is a property of the projection, not of clip-space rasterization.
 .Pp
-.Fn vd_project_clip
-is the trusted fast path: it assumes a valid projector, requires finite view
-position, and finite planes with
-.Em near_plane > 0
+.Fn vd_depth_to_clip_z
+and
+.Fn vd_depth_to_ndc_z
+convert a positive view depth for the selected depth range without applying a
+projection.
+They require a valid range, finite
+.Em depth > 0 ,
+finite
+.Em near_plane > 0 ,
 and
 .Em far_plane > near_plane ;
+otherwise they return
+.Dv VD_INVALID
+and zero the output when non-NULL.
+Let
+.Em f_over = far_plane/(far_plane-near_plane) .
+The clip-space z values are
+.Em depth*(2*f_over-1) - 2*near_plane*f_over
+for
+.Dv VD_DEPTH_OPENGL
+and
+.Em depth*f_over - near_plane*f_over
+for
+.Dv VD_DEPTH_ZERO_TO_ONE ;
+normalized depth is
+.Em clip_z/depth .
+.Pp
+.Fn vd_project_clip_range
+is the trusted fast path for camera-local view positions: it assumes a valid
+projector and requires finite view position, finite planes with
+.Em near_plane > 0
+and
+.Em far_plane > near_plane ,
+and a valid
+.Vt vd_depth_range ;
 otherwise it returns
 .Dv VD_INVALID .
 It computes forward depth
@@ -622,15 +690,29 @@ even for full-sphere projections that can map the direction finitely through
 .Fn vd_project_direction .
 Rasterization callers must handle this explicit depth rule.
 On success it outputs
-.Em (ndc_x*depth, ndc_y*depth, clip_z, depth) ,
-where
-.Em clip_z = depth*(far+near)/(far-near) - 2*far*near/(far-near)
-is standard OpenGL clip-space depth.
+.Em (ndc_x*depth, ndc_y*depth, clip_z, depth) .
+The
+.Em x
+and
+.Em y
+components always use right-up orientation; the selected depth range only
+changes
+.Em clip_z .
+Renderers with a y-down target must flip separately.
 On any non-OK status all four outputs are zeroed.
 The x/y mapping of nonlinear projections is not projective across a triangle;
 tessellate geometry finely, while depth remains standard.
-.Fn vd_project_clip_checked
+.Fn vd_project_clip_range_checked
 validates the projector once before applying the same clip mapping.
+.Fn vd_project_clip
+and
+.Fn vd_project_clip_checked
+are OpenGL-depth wrappers equivalent to
+.Fn vd_project_clip_range
+and
+.Fn vd_project_clip_range_checked
+with
+.Dv VD_DEPTH_OPENGL .
 .Sh BLENDING
 Blending is defined in one canonical form shared by C and GLSL.
 A canonical projector has
@@ -743,7 +825,8 @@ Projection metadata curvature is only a relative tessellation hint.
 returns the GLSL 330 inverse-mapping snippet, including shared constant
 definitions, the
 .Vt vdProjectorUniforms
-structure, inverse helpers, a checked inverse, and a sentinel inverse.
+structure, depth-range helpers, inverse helpers, a checked inverse, and a
+sentinel inverse.
 .Fn vd_glsl_direct
 returns the matching forward/direct-clip snippet and requires the ray snippet
 to be placed first.
@@ -775,6 +858,17 @@ bool vd_forward_ndc_checked(vec3 dir,
     vdProjectorUniforms u, out vec2 ndc);
 vec2 vd_forward_ndc(vec3 dir, vdProjectorUniforms u);
 
+bool vd_depth_to_clip_z(int depth_range, float depth,
+    float near_plane, float far_plane, out float clip_z);
+bool vd_depth_to_ndc_z(int depth_range, float depth,
+    float near_plane, float far_plane, out float ndc_z);
+
+bool vd_direct_clip_range_checked(vec3 view_pos,
+    vdProjectorUniforms u, float near_plane, float far_plane,
+    int depth_range, out vec4 clip);
+vec4 vd_direct_clip_range(vec3 view_pos, vdProjectorUniforms u,
+    float near_plane, float far_plane, int depth_range);
+
 bool vd_direct_clip_checked(vec3 view_pos,
     vdProjectorUniforms u, float near_plane, float far_plane,
     out vec4 clip);
@@ -793,6 +887,18 @@ Plain GLSL functions are trusted fast paths; checked variants mirror C
 validation for finite aspect/blend, valid canonical projection IDs, and finite
 active scales. Both paths share the same input, domain, singularity, and
 Newton failure rules.
+The depth helpers use the shared
+.Dv VD_DEPTH_RANGE_OPENGL
+and
+.Dv VD_DEPTH_RANGE_ZERO_TO_ONE
+integers and mirror the C validation and formulas.
+The
+.Fn vd_direct_clip_range
+variants select the depth convention while keeping x right and y up;
+.Fn vd_direct_clip
+and
+.Fn vd_direct_clip_checked
+are OpenGL-depth wrappers.
 .Pp
 Sentinel functions return zero on failure:
 .Ft vec3(0)
@@ -860,17 +966,25 @@ or
 .Dv VD_INVALID ;
 every non-OK return zeroes both NDC outputs, including
 .Dv VD_BEHIND .
-.It Fn vd_project_clip , Fn vd_project_clip_checked
+.It Fn vd_depth_to_clip_z , Fn vd_depth_to_ndc_z
+Return
+.Dv VD_OK
+or
+.Dv VD_INVALID ;
+on failure the output is zeroed when non-NULL.
+.It Fn vd_project_clip_range , Fn vd_project_clip_range_checked
 Return
 .Dv VD_OK ,
 .Dv VD_BEHIND ,
 or
 .Dv VD_INVALID ;
-every non-OK return zeroes all four clip outputs.
-In particular,
+every non-OK return zeroes all four clip outputs, and
 .Dv VD_BEHIND
 is returned for non-positive view depth even when a full-sphere projection
 could map the direction finitely.
+.It Fn vd_project_clip , Fn vd_project_clip_checked
+OpenGL-depth wrappers around the range clip entry points with the same return
+values and zeroing rules.
 .It Fn vd_projector_direct_support
 Returns
 .Dv VD_DIRECT_NONE
@@ -1003,10 +1117,13 @@ void main() {
 The C API requires C99 with standard math functions and IEEE 754 semantics.
 The generated snippets target GLSL 330.
 .Sh HISTORY
-Veduta 4.0.0 is the current release.
-This release simplifies the public API to a small raylib-style core, removes
-legacy lens configuration and compatibility wrappers, stores minimal active
-projector/snapshot state, caches direct-support classification, and splits
+Veduta 4.1.0 is the current release.
+This release adds depth-range helpers and clip entry points for both OpenGL and
+zero-to-one normalized depth while keeping y-up orientation fixed and
+documented across C and GLSL.
+Veduta 4.0.0 simplified the public API to a small raylib-style core, removed
+legacy lens configuration and compatibility wrappers, stored minimal active
+projector/snapshot state, cached direct-support classification, and split
 trusted fast paths from checked mapping entry points.
 Veduta 3.0.1 generated the embedded GLSL C source at build time and
 simplified the C projection helpers.

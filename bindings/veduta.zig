@@ -14,6 +14,8 @@ pub const c = @import("veduta_c");
 pub const Projection = c.vd_projection;
 /// Status codes returned by mapping functions.
 pub const Status = c.vd_status;
+/// Normalized clip/NDC depth convention.
+pub const DepthRange = c.vd_depth_range;
 /// Direct-raster support classification.
 pub const DirectSupport = c.vd_direct_support;
 /// Resolved projection state, cheap to copy and reuse.
@@ -44,6 +46,9 @@ pub const ok: Status = c.VD_OK;
 pub const behind: Status = c.VD_BEHIND;
 pub const invalid: Status = c.VD_INVALID;
 
+pub const depth_opengl: DepthRange = c.VD_DEPTH_OPENGL;
+pub const depth_zero_to_one: DepthRange = c.VD_DEPTH_ZERO_TO_ONE;
+
 pub const direct_none: DirectSupport = c.VD_DIRECT_NONE;
 pub const direct_constrained: DirectSupport = c.VD_DIRECT_CONSTRAINED;
 pub const direct_full: DirectSupport = c.VD_DIRECT_FULL;
@@ -64,7 +69,7 @@ pub const auto_rectilinear_max_hfov = c.VD_AUTO_RECTILINEAR_MAX_HFOV;
 pub const auto_panini_max_hfov = c.VD_AUTO_PANINI_MAX_HFOV;
 pub const auto_mercator_max_hfov = c.VD_AUTO_MERCATOR_MAX_HFOV;
 
-/// GLSL 330 ray-mapping snippet (`vd_screen_to_ray`, inverse helpers).
+/// GLSL 330 ray-mapping snippet (`vd_screen_to_ray`, depth and inverse helpers).
 /// Returns null when the C library/module was built with `-Dglsl=false`.
 pub fn glslRay() ?[:0]const u8 {
     const raw = c.vd_glsl_ray();
@@ -72,7 +77,7 @@ pub fn glslRay() ?[:0]const u8 {
     return std.mem.span(raw);
 }
 
-/// GLSL 330 direct-projection snippet (`vd_forward_ndc`, `vd_direct_clip`).
+/// GLSL 330 direct-projection snippet (`vd_forward_ndc`, clip-range helpers).
 /// Concatenate after `glslRay()`. Returns null in CPU-only builds.
 pub fn glslDirect() ?[:0]const u8 {
     const raw = c.vd_glsl_direct();

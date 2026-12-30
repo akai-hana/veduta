@@ -3,10 +3,10 @@ const std = @import("std");
 const vd = @import("veduta");
 
 test "binding constants and GLSL snippets" {
-    const expected_version = "4.0.0";
+    const expected_version = "4.1.0";
     try std.testing.expectEqualStrings(expected_version, vd.version);
     try std.testing.expectEqual(@as(u32, 4), vd.version_major);
-    try std.testing.expectEqual(@as(u32, 0), vd.version_minor);
+    try std.testing.expectEqual(@as(u32, 1), vd.version_minor);
     try std.testing.expectEqual(@as(u32, 0), vd.version_patch);
     try std.testing.expect(vd.info_seam == 1);
     try std.testing.expect(vd.info_antipode == 2);
@@ -26,7 +26,10 @@ test "binding constants and GLSL snippets" {
         try std.testing.expect(direct[direct.len] == 0);
         try std.testing.expect(std.mem.indexOf(u8, ray, "vd_screen_to_ray_checked") != null);
         try std.testing.expect(std.mem.indexOf(u8, ray, "vdProjectorUniforms") != null);
+        try std.testing.expect(std.mem.indexOf(u8, ray, "vd_depth_to_clip_z") != null);
+        try std.testing.expect(std.mem.indexOf(u8, ray, "vd_depth_to_ndc_z") != null);
         try std.testing.expect(std.mem.indexOf(u8, direct, "vd_direct_clip_checked") != null);
+        try std.testing.expect(std.mem.indexOf(u8, direct, "vd_direct_clip_range_checked") != null);
         try std.testing.expect(std.mem.indexOf(u8, ray, "uniform ") == null);
         try std.testing.expect(std.mem.indexOf(u8, direct, "uniform ") == null);
     }
@@ -169,6 +172,69 @@ test "statuses, auto curve, and clip validation" {
     try std.testing.expect(vd.c.vd_project_clip(&rect, 0.0, 0.0, -1.0, 0.1, 0.1, &clip) == vd.invalid);
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, clip);
     try std.testing.expect(vd.c.vd_project_clip(&rect, 0.0, 0.0, -1.0, 0.1, 100.0, &clip) == vd.ok);
+
+    var clip_z: f32 = 0.0;
+    var ndc_z: f32 = 0.0;
+    try std.testing.expect(vd.c.vd_depth_to_clip_z(
+        vd.depth_opengl,
+        0.1,
+        0.1,
+        100.0,
+        &clip_z,
+    ) == vd.ok);
+    try std.testing.expectApproxEqAbs(clip_z, -0.1, 1e-5);
+    try std.testing.expect(vd.c.vd_depth_to_ndc_z(
+        vd.depth_zero_to_one,
+        0.1,
+        0.1,
+        100.0,
+        &ndc_z,
+    ) == vd.ok);
+    try std.testing.expectApproxEqAbs(ndc_z, 0.0, 1e-5);
+    try std.testing.expect(vd.c.vd_depth_to_ndc_z(
+        vd.depth_zero_to_one,
+        100.0,
+        0.1,
+        100.0,
+        &ndc_z,
+    ) == vd.ok);
+    try std.testing.expectApproxEqAbs(ndc_z, 1.0, 1e-5);
+    clip = .{ 1, 2, 3, 4 };
+    try std.testing.expect(vd.c.vd_project_clip_range(
+        &rect,
+        0.0,
+        0.0,
+        -0.1,
+        0.1,
+        100.0,
+        vd.depth_zero_to_one,
+        &clip,
+    ) == vd.ok);
+    try std.testing.expectApproxEqAbs(clip[2] / clip[3], 0.0, 1e-5);
+    clip = .{ 1, 2, 3, 4 };
+    try std.testing.expect(vd.c.vd_project_clip_range_checked(
+        &rect,
+        0.0,
+        0.0,
+        -100.0,
+        0.1,
+        100.0,
+        vd.depth_zero_to_one,
+        &clip,
+    ) == vd.ok);
+    try std.testing.expectApproxEqAbs(clip[2] / clip[3], 1.0, 1e-5);
+    clip = .{ 1, 2, 3, 4 };
+    try std.testing.expect(vd.c.vd_project_clip_range(
+        &rect,
+        0.0,
+        0.0,
+        -1.0,
+        0.1,
+        100.0,
+        @as(vd.DepthRange, 9),
+        &clip,
+    ) == vd.invalid);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, clip);
 
     const auto_90 = vd.c.vd_projector_auto(90.0, aspect);
     try std.testing.expectEqual(vd.rectilinear, auto_90.projection_a);

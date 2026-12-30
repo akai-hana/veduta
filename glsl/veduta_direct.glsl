@@ -125,15 +125,16 @@ vec2 vd_forward_ndc(vec3 dir, vdProjectorUniforms u) {
     return ndc;
 }
 
-bool vd_direct_clip_fast(
+bool vd_direct_clip_range_fast(
     vec3 view_pos,
     vdProjectorUniforms u,
     float near_plane,
     float far_plane,
+    int depth_range,
     out vec4 clip)
 {
     clip = vec4(0.0);
-    if (!vd_finite3(view_pos) ||
+    if (!vd_depth_range_ok(depth_range) || !vd_finite3(view_pos) ||
         !vd_finite(near_plane) || !vd_finite(far_plane) ||
         !(near_plane > 0.0) || !(far_plane > near_plane)) return false;
     float depth = -view_pos.z;
@@ -141,12 +142,38 @@ bool vd_direct_clip_fast(
     vec2 c;
     vec3 p = vec3(view_pos.x, view_pos.y, depth);
     if (!vd_fwd(p, u, c)) return false;
-    float fpn = far_plane + near_plane, fmn = far_plane - near_plane;
-    vec4 result = vec4(c.x * depth, c.y * u.aspect * depth,
-        depth * (fpn / fmn) - (2.0 * far_plane * near_plane) / fmn, depth);
+    float clip_z;
+    if (!vd_depth_to_clip_z(
+            depth_range, depth, near_plane, far_plane, clip_z)) return false;
+    vec4 result = vec4(c.x * depth, c.y * u.aspect * depth, clip_z, depth);
     if (!vd_finite3(result.xyz) || !vd_finite(result.w)) return false;
     clip = result;
     return true;
+}
+
+bool vd_direct_clip_fast(
+    vec3 view_pos,
+    vdProjectorUniforms u,
+    float near_plane,
+    float far_plane,
+    out vec4 clip)
+{
+    return vd_direct_clip_range_fast(
+        view_pos, u, near_plane, far_plane, VD_DEPTH_RANGE_OPENGL, clip);
+}
+
+bool vd_direct_clip_range_checked(
+    vec3 view_pos,
+    vdProjectorUniforms u,
+    float near_plane,
+    float far_plane,
+    int depth_range,
+    out vec4 clip)
+{
+    clip = vec4(0.0);
+    if (!vd_uniforms_ok(u)) return false;
+    return vd_direct_clip_range_fast(
+        view_pos, u, near_plane, far_plane, depth_range, clip);
 }
 
 bool vd_direct_clip_checked(
@@ -156,20 +183,31 @@ bool vd_direct_clip_checked(
     float far_plane,
     out vec4 clip)
 {
-    clip = vec4(0.0);
-    if (!vd_uniforms_ok(u)) return false;
-    return vd_direct_clip_fast(view_pos, u, near_plane, far_plane, clip);
+    return vd_direct_clip_range_checked(
+        view_pos, u, near_plane, far_plane, VD_DEPTH_RANGE_OPENGL, clip);
 }
 
 // Failure returns vec4(0); test all(equal(clip, vec4(0))) or clip.w <= 0.
+vec4 vd_direct_clip_range(
+    vec3 view_pos,
+    vdProjectorUniforms u,
+    float near_plane,
+    float far_plane,
+    int depth_range)
+{
+    vec4 clip;
+    if (!vd_direct_clip_range_fast(
+            view_pos, u, near_plane, far_plane, depth_range, clip))
+        return vec4(0.0);
+    return clip;
+}
+
 vec4 vd_direct_clip(
     vec3 view_pos,
     vdProjectorUniforms u,
     float near_plane,
     float far_plane)
 {
-    vec4 clip;
-    if (!vd_direct_clip_fast(view_pos, u, near_plane, far_plane, clip))
-        return vec4(0.0);
-    return clip;
+    return vd_direct_clip_range(
+        view_pos, u, near_plane, far_plane, VD_DEPTH_RANGE_OPENGL);
 }

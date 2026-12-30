@@ -2,9 +2,12 @@
 /*
  * Veduta - nonlinear camera projections for C99 and GLSL 330.
  *
- * Conventions: NDC is OpenGL style (x right, y up); camera-local/view space
- * has z backward (forward is -z). Angles are degrees; horizontal FOV describes
- * display width, and aspect scales the NDC y extent.
+ * Conventions: display NDC is OpenGL style (x right, y up); camera-local/view
+ * space has z backward (forward is -z). Angles are degrees; horizontal FOV
+ * describes display width, and aspect scales the NDC y extent. Core mapping is
+ * depth-convention-neutral. Clip helpers preserve x right, y up and select an
+ * OpenGL [-1, 1] or zero-to-one [0, 1] depth range; renderers with y-down
+ * targets must flip y separately.
  *
  * Public functions are stateless, allocate no memory, use no mutable globals,
  * and are safe for concurrent calls with distinct outputs. Projectors are
@@ -33,7 +36,7 @@ extern "C" {
 #endif
 
 #define VD_VERSION_MAJOR 4
-#define VD_VERSION_MINOR 0
+#define VD_VERSION_MINOR 1
 #define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */
@@ -67,6 +70,12 @@ typedef enum vd_status {
     VD_BEHIND = 1,  /* direction/point has non-positive view depth */
     VD_INVALID = 2  /* bad input/projector, undefined domain, seam, or singularity */
 } vd_status;
+
+/* Normalized clip/NDC depth convention for the depth and clip helpers. */
+typedef enum vd_depth_range {
+    VD_DEPTH_OPENGL = VD_DEPTH_RANGE_OPENGL,      /* NDC z in [-1, 1] */
+    VD_DEPTH_ZERO_TO_ONE = VD_DEPTH_RANGE_ZERO_TO_ONE /* NDC z in [0, 1] */
+} vd_depth_range;
 
 /* Direct-raster support classification returned by vd_projector_direct_support. */
 typedef enum vd_direct_support {
@@ -210,12 +219,57 @@ VD_API vd_status vd_project_direction_checked(
     float *out_ndc_x,
     float *out_ndc_y);
 
-/* Camera-local view position -> clip space; trusted fast path. Requires finite
- * near > 0 and far > near (else VD_INVALID). Prominent depth rule:
- * -view_z <= 0 returns VD_BEHIND even for full-sphere projections that can map
- * the direction finitely. Depth is standard OpenGL clip-space depth. On any
- * non-OK status all four outputs are zeroed; outputs may not alias inputs or
- * each other. */
+/* Convert positive view depth to clip-space z for the selected depth range.
+ * Requires a valid range, finite depth > 0, near > 0, far > near, and a finite
+ * result; otherwise returns VD_INVALID and zeroes *out when non-NULL. */
+VD_API vd_status vd_depth_to_clip_z(
+    vd_depth_range depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    float *out_clip_z);
+
+/* Convert positive view depth to normalized device z for the selected depth
+ * range: [-1, 1] for VD_DEPTH_OPENGL, [0, 1] for VD_DEPTH_ZERO_TO_ONE.
+ * Validation and failure semantics match vd_depth_to_clip_z. */
+VD_API vd_status vd_depth_to_ndc_z(
+    vd_depth_range depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    float *out_ndc_z);
+
+/* Camera-local view position -> clip space with selectable depth range;
+ * trusted fast path. Output is always (ndc_x*depth, ndc_y*depth, clip_z,
+ * depth) with x right, y up. Requires finite near > 0, far > near, and a valid
+ * depth_range (else VD_INVALID). Depth rule: -view_z <= 0 returns VD_BEHIND
+ * even for full-sphere projections that can map the direction finitely. On
+ * any non-OK status all four outputs are zeroed; outputs may not alias inputs
+ * or each other. */
+VD_API vd_status vd_project_clip_range(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    vd_depth_range depth_range,
+    float out_clip_xyzw[4]);
+
+/* Checked variant of vd_project_clip_range; validates projector first. */
+VD_API vd_status vd_project_clip_range_checked(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    vd_depth_range depth_range,
+    float out_clip_xyzw[4]);
+
+/* Camera-local view position -> OpenGL clip space (depth NDC [-1, 1]);
+ * trusted fast path. Equivalent to vd_project_clip_range with VD_DEPTH_OPENGL.
+ * On any non-OK status all four outputs are zeroed. */
 VD_API vd_status vd_project_clip(
     const vd_projector *projector,
     float view_x,
@@ -253,14 +307,26 @@ VD_API vd_direct_support vd_projector_direct_support(
  *   };
  *   bool vd_screen_to_ray_checked(vec2 ndc, vdProjectorUniforms u, out vec3 ray);
  *   vec3 vd_screen_to_ray(vec2 ndc, vdProjectorUniforms u);
+ *   bool vd_depth_to_clip_z(int depth_range, float depth, float near_plane,
+ *                           float far_plane, out float clip_z);
+ *   bool vd_depth_to_ndc_z(int depth_range, float depth, float near_plane,
+ *                          float far_plane, out float ndc_z);
  *
  * vd_glsl_direct() (requires vd_glsl_ray() first) defines:
  *   bool vd_forward_ndc_checked(vec3 dir, vdProjectorUniforms u, out vec2 ndc);
  *   vec2 vd_forward_ndc(vec3 dir, vdProjectorUniforms u);
+ *   bool vd_direct_clip_range_checked(vec3 view_pos, vdProjectorUniforms u,
+ *       float near_plane, float far_plane, int depth_range, out vec4 clip);
+ *   vec4 vd_direct_clip_range(vec3 view_pos, vdProjectorUniforms u,
+ *       float near_plane, float far_plane, int depth_range);
  *   bool vd_direct_clip_checked(vec3 view_pos, vdProjectorUniforms u,
  *                               float near_plane, float far_plane, out vec4 clip);
  *   vec4 vd_direct_clip(vec3 view_pos, vdProjectorUniforms u,
  *                       float near_plane, float far_plane);
+ *
+ * Clip helpers always keep the display y-up convention; renderers with y-down
+ * targets must flip separately. Depth range IDs are VD_DEPTH_RANGE_OPENGL and
+ * VD_DEPTH_RANGE_ZERO_TO_ONE. vd_direct_clip* are OpenGL-depth wrappers.
  *
  * u is built from vd_projection_uniforms (aspect, scale_a/b, projection_a/b,
  * blend). The plain functions are trusted fast paths: they skip

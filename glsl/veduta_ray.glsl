@@ -6,6 +6,57 @@ bool vd_scale_ok(float s) {
     return vd_finite(s) && s >= VD_INTERNAL_MIN_SCALE;
 }
 bool vd_proj_ok(int p) { return p >= 0 && p < VD_PROJ_COUNT; }
+bool vd_depth_range_ok(int depth_range) {
+    return depth_range == VD_DEPTH_RANGE_OPENGL ||
+           depth_range == VD_DEPTH_RANGE_ZERO_TO_ONE;
+}
+
+// Positive view depth -> clip-space z for OpenGL [-1,1] or zero-to-one [0,1].
+bool vd_depth_to_clip_z(
+    int depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    out float clip_z)
+{
+    clip_z = 0.0;
+    if (!vd_depth_range_ok(depth_range) ||
+        !vd_finite(depth) || !vd_finite(near_plane) || !vd_finite(far_plane))
+        return false;
+    if (!(depth > 0.0) || !(near_plane > 0.0) ||
+        !(far_plane > near_plane)) return false;
+    float span = far_plane - near_plane;
+    if (!(span > 0.0) || !vd_finite(span)) return false;
+    float f_over = far_plane / span;
+    if (!vd_finite(f_over)) return false;
+    float z;
+    if (depth_range == VD_DEPTH_RANGE_OPENGL) {
+        z = depth * (2.0 * f_over - 1.0) - 2.0 * near_plane * f_over;
+    } else {
+        z = depth * f_over - near_plane * f_over;
+    }
+    if (!vd_finite(z)) return false;
+    clip_z = z;
+    return true;
+}
+
+// Positive view depth -> normalized device z in [-1,1] or [0,1].
+bool vd_depth_to_ndc_z(
+    int depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    out float ndc_z)
+{
+    ndc_z = 0.0;
+    float clip_z;
+    if (!vd_depth_to_clip_z(
+            depth_range, depth, near_plane, far_plane, clip_z)) return false;
+    float z = clip_z / depth;
+    if (!vd_finite(z)) return false;
+    ndc_z = z;
+    return true;
+}
 
 struct vdProjectorUniforms {
     float aspect;

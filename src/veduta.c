@@ -930,6 +930,75 @@ vd_status vd_project_direction_checked(
     return project_direction_impl(projector, x, y, z, out_ndc_x, out_ndc_y);
 }
 
+static int depth_range_valid(vd_depth_range depth_range)
+{
+    return depth_range == VD_DEPTH_OPENGL ||
+           depth_range == VD_DEPTH_ZERO_TO_ONE;
+}
+
+static vd_status depth_to_clip_z_impl(
+    vd_depth_range depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    float *out_clip_z)
+{
+    if (!depth_range_valid(depth_range)) return VD_INVALID;
+    if (!isfinite(depth) || !isfinite(near_plane) || !isfinite(far_plane)) {
+        return VD_INVALID;
+    }
+    if (!(depth > 0.0f) || !(near_plane > 0.0f) || !(far_plane > near_plane)) {
+        return VD_INVALID;
+    }
+    float span = far_plane - near_plane;
+    if (!(span > 0.0f) || !isfinite(span)) return VD_INVALID;
+    float f_over = far_plane / span;
+    if (!isfinite(f_over)) return VD_INVALID;
+
+    float clip_z;
+    if (depth_range == VD_DEPTH_OPENGL) {
+        clip_z = depth * (2.0f * f_over - 1.0f) -
+                 2.0f * near_plane * f_over;
+    } else {
+        clip_z = depth * f_over - near_plane * f_over;
+    }
+    if (!isfinite(clip_z)) return VD_INVALID;
+    *out_clip_z = clip_z;
+    return VD_OK;
+}
+
+vd_status vd_depth_to_clip_z(
+    vd_depth_range depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    float *out_clip_z)
+{
+    if (out_clip_z == NULL) return VD_INVALID;
+    *out_clip_z = 0.0f;
+    return depth_to_clip_z_impl(depth_range, depth, near_plane, far_plane,
+                                out_clip_z);
+}
+
+vd_status vd_depth_to_ndc_z(
+    vd_depth_range depth_range,
+    float depth,
+    float near_plane,
+    float far_plane,
+    float *out_ndc_z)
+{
+    if (out_ndc_z == NULL) return VD_INVALID;
+    *out_ndc_z = 0.0f;
+    float clip_z;
+    vd_status status = depth_to_clip_z_impl(
+        depth_range, depth, near_plane, far_plane, &clip_z);
+    if (status != VD_OK) return status;
+    float ndc_z = clip_z / depth;
+    if (!isfinite(ndc_z)) return VD_INVALID;
+    *out_ndc_z = ndc_z;
+    return VD_OK;
+}
+
 static vd_status project_clip_impl(
     const vd_projector *projector,
     float view_x,
@@ -937,10 +1006,12 @@ static vd_status project_clip_impl(
     float view_z,
     float near_plane,
     float far_plane,
+    vd_depth_range depth_range,
     float out_clip_xyzw[4])
 {
     out_clip_xyzw[0] = out_clip_xyzw[1] = out_clip_xyzw[2] = out_clip_xyzw[3] = 0.0f;
     if (projector == NULL) return VD_INVALID;
+    if (!depth_range_valid(depth_range)) return VD_INVALID;
     if (!isfinite(view_x) || !isfinite(view_y) || !isfinite(view_z)) {
         return VD_INVALID;
     }
@@ -951,29 +1022,63 @@ static vd_status project_clip_impl(
      * when a full-sphere lens can map the direction finitely. */
     float depth = -view_z;
     if (!(depth > 0.0f)) return VD_BEHIND;
+    if (!isfinite(depth)) return VD_INVALID;
 
     float ndc_x, ndc_y;
     vd_status status = project_direction_impl(
         projector, view_x, view_y, view_z, &ndc_x, &ndc_y);
     if (status != VD_OK) return status;
 
-    float far_plus_near = far_plane + near_plane;
-    float far_minus_near = far_plane - near_plane;
-    float clip_xyz[3] = {
-        ndc_x * depth,
-        ndc_y * depth,
-        depth * (far_plus_near / far_minus_near) -
-            (2.0f * far_plane * near_plane) / far_minus_near,
-    };
-    if (!finite3(clip_xyz) || !isfinite(depth)) {
-        return VD_INVALID;
-    }
+    float clip_z;
+    status = depth_to_clip_z_impl(
+        depth_range, depth, near_plane, far_plane, &clip_z);
+    if (status != VD_OK) return status;
+
+    float clip_xyz[3] = { ndc_x * depth, ndc_y * depth, clip_z };
+    if (!finite3(clip_xyz)) return VD_INVALID;
 
     out_clip_xyzw[0] = clip_xyz[0];
     out_clip_xyzw[1] = clip_xyz[1];
     out_clip_xyzw[2] = clip_xyz[2];
     out_clip_xyzw[3] = depth;
     return VD_OK;
+}
+
+vd_status vd_project_clip_range(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    vd_depth_range depth_range,
+    float out_clip_xyzw[4])
+{
+    if (out_clip_xyzw == NULL) return VD_INVALID;
+    return project_clip_impl(projector, view_x, view_y, view_z,
+                             near_plane, far_plane, depth_range,
+                             out_clip_xyzw);
+}
+
+vd_status vd_project_clip_range_checked(
+    const vd_projector *projector,
+    float view_x,
+    float view_y,
+    float view_z,
+    float near_plane,
+    float far_plane,
+    vd_depth_range depth_range,
+    float out_clip_xyzw[4])
+{
+    if (out_clip_xyzw == NULL) return VD_INVALID;
+    if (!projector_is_valid(projector)) {
+        out_clip_xyzw[0] = out_clip_xyzw[1] = 0.0f;
+        out_clip_xyzw[2] = out_clip_xyzw[3] = 0.0f;
+        return VD_INVALID;
+    }
+    return project_clip_impl(projector, view_x, view_y, view_z,
+                             near_plane, far_plane, depth_range,
+                             out_clip_xyzw);
 }
 
 vd_status vd_project_clip(
@@ -985,9 +1090,9 @@ vd_status vd_project_clip(
     float far_plane,
     float out_clip_xyzw[4])
 {
-    if (out_clip_xyzw == NULL) return VD_INVALID;
-    return project_clip_impl(projector, view_x, view_y, view_z,
-                             near_plane, far_plane, out_clip_xyzw);
+    return vd_project_clip_range(projector, view_x, view_y, view_z,
+                                 near_plane, far_plane, VD_DEPTH_OPENGL,
+                                 out_clip_xyzw);
 }
 
 vd_status vd_project_clip_checked(
@@ -999,14 +1104,9 @@ vd_status vd_project_clip_checked(
     float far_plane,
     float out_clip_xyzw[4])
 {
-    if (out_clip_xyzw == NULL) return VD_INVALID;
-    if (!projector_is_valid(projector)) {
-        out_clip_xyzw[0] = out_clip_xyzw[1] = 0.0f;
-        out_clip_xyzw[2] = out_clip_xyzw[3] = 0.0f;
-        return VD_INVALID;
-    }
-    return project_clip_impl(projector, view_x, view_y, view_z,
-                             near_plane, far_plane, out_clip_xyzw);
+    return vd_project_clip_range_checked(
+        projector, view_x, view_y, view_z, near_plane, far_plane,
+        VD_DEPTH_OPENGL, out_clip_xyzw);
 }
 
 static int direct_mapping_grid_safe(const vd_projector *projector)
