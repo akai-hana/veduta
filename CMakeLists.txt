@@ -14,7 +14,7 @@ endif()
 option(VEDUTA_BUILD_TESTS "Build Veduta tests" ${VEDUTA_IS_TOP_LEVEL})
 option(VEDUTA_BUILD_GL_PARITY_TESTS
     "Build optional OpenGL/GLFW runtime GLSL parity test when available" ON)
-option(VEDUTA_ENABLE_GLSL "Embed optional GLSL snippets in the library" ON)
+option(VEDUTA_ENABLE_GLSL "Embed checked-in GLSL snippets in the library" ON)
 option(VEDUTA_BUILD_SHARED "Build a shared library instead of a static library" OFF)
 option(VEDUTA_ENABLE_SANITIZERS "Build tests with AddressSanitizer/UBSan" OFF)
 option(VEDUTA_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -52,22 +52,9 @@ else()
 endif()
 
 if(VEDUTA_ENABLE_GLSL)
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    set(VEDUTA_GLSL_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/veduta_glsl.c)
-    add_custom_command(
-        OUTPUT ${VEDUTA_GLSL_SOURCE}
-        COMMAND Python3::Interpreter
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py
-            ${VEDUTA_GLSL_SOURCE}
-        DEPENDS
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_glsl.py
-            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_defs.glsl
-            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_ray.glsl
-            ${CMAKE_CURRENT_SOURCE_DIR}/glsl/veduta_direct.glsl
-        VERBATIM
-    )
+    set(VEDUTA_GLSL_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/veduta_glsl.c)
 else()
-    set(VEDUTA_GLSL_SOURCE src/veduta_glsl_stub.c)
+    set(VEDUTA_GLSL_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/veduta_glsl_stub.c)
 endif()
 
 add_library(veduta ${VEDUTA_LIBRARY_TYPE}
@@ -193,6 +180,7 @@ if(VEDUTA_BUILD_TESTS)
         veduta_add_python_test(veduta_constants tests/check_glsl_constants.py)
         veduta_add_python_test(veduta_docs tests/check_docs.py)
         veduta_add_python_test(veduta_glsl tests/validate_glsl.py)
+        veduta_add_python_test(veduta_glsl_embed tools/embed_glsl.py --check)
         veduta_add_python_test(veduta_manpage tests/validate_manpage.py)
         if(NOT VEDUTA_ENABLE_SANITIZERS)
             add_test(NAME veduta_install_smoke

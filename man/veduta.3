@@ -888,7 +888,7 @@ CMake builds a static library by default:
 .Bl -tag -width Ds
 .It Dv VEDUTA_ENABLE_GLSL
 Default ON.
-Embedding the GLSL snippets requires Python 3 at build time.
+Embeds the checked-in GLSL snippets without requiring Python at build time.
 Set OFF to build CPU-only math with the GLSL getters returning
 .Dv NULL ;
 the installed header and constants remain the same.
@@ -921,7 +921,7 @@ The Zig build accepts matching options:
 omits embedded GLSL strings and
 .Li -Dshared=true
 installs a shared C library instead of the default static one.
-Embedded GLSL generation uses Python 3 when GLSL is enabled.
+Embedded GLSL uses the checked-in generated source when GLSL is enabled.
 The Zig module still compiles the C sources into consuming Zig builds;
 the option controls the installed C library and embedded snippets.
 See
@@ -933,13 +933,17 @@ is generated from
 .Pa include/veduta_defs.inc
 by
 .Pa tools/sync_defs.py .
-The embedded C source for
+The checked-in
+.Pa src/veduta_glsl.c
+embeds
 .Pa glsl/veduta_defs.glsl ,
 .Pa glsl/veduta_ray.glsl ,
 and
-.Pa glsl/veduta_direct.glsl
-is generated into the build directory by
-.Pa tools/embed_glsl.py .
+.Pa glsl/veduta_direct.glsl .
+Regenerate it after GLSL edits with
+.Bd -literal -offset indent
+python3 tools/embed_glsl.py src/veduta_glsl.c
+.Ed
 .Sh EXAMPLES
 Resolve a projector once, then use either inverse or direct mapping:
 .Bd -literal -offset indent

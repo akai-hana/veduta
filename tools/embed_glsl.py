@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = (
@@ -96,9 +97,27 @@ def render() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=pathlib.Path, help="generated C source file")
+    parser.add_argument("output", nargs="?", type=pathlib.Path,
+                        help="generated C source file (required unless --check)")
+    parser.add_argument("--check", action="store_true",
+                        help="verify the checked-in generated source is current")
     args = parser.parse_args()
-    args.output.write_text(render(), encoding="utf-8", newline="\n")
+    rendered = render()
+    if args.check:
+        target = args.output or (ROOT / "src" / "veduta_glsl.c")
+        actual = target.read_text(encoding="utf-8")
+        if actual != rendered:
+            print(
+                f"{target} is out of date; regenerate with "
+                "tools/embed_glsl.py src/veduta_glsl.c",
+                file=sys.stderr,
+            )
+            return 1
+        print("embedded GLSL source is current")
+        return 0
+    if args.output is None:
+        parser.error("output is required unless --check is used")
+    args.output.write_text(rendered, encoding="utf-8", newline="\n")
     return 0
 
 

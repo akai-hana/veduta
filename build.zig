@@ -41,17 +41,10 @@ pub fn build(b: *std.Build) void {
     const glsl = b.option(bool, "glsl", "Embed GLSL snippets (default: true)") orelse true;
     const shared = b.option(bool, "shared", "Build an installed shared library (default: false)") orelse false;
 
-    const glsl_source: std.Build.LazyPath = if (glsl) blk: {
-        const python = b.findProgram(.{ .names = &.{ "python3", "python" } }) orelse
-            @panic("Python 3 is required when GLSL embedding is enabled");
-        const generate = b.addSystemCommand(&.{python});
-        generate.addFileArg(b.path("tools/embed_glsl.py"));
-        const output = generate.addOutputFileArg("veduta_glsl.c");
-        generate.addFileInput(b.path("glsl/veduta_defs.glsl"));
-        generate.addFileInput(b.path("glsl/veduta_ray.glsl"));
-        generate.addFileInput(b.path("glsl/veduta_direct.glsl"));
-        break :blk output;
-    } else b.path("src/veduta_glsl_stub.c");
+    const glsl_source: std.Build.LazyPath = if (glsl)
+        b.path("src/veduta_glsl.c")
+    else
+        b.path("src/veduta_glsl_stub.c");
 
     // Zig 0.17 removed @cImport; translate the public header into a module.
     const translate_c = b.addTranslateC(.{
@@ -132,6 +125,7 @@ pub fn build(b: *std.Build) void {
             .{ .script = "tests/check_docs.py", .args = &.{} },
             .{ .script = "tests/validate_manpage.py", .args = &.{} },
             .{ .script = "tests/validate_glsl.py", .args = &.{} },
+            .{ .script = "tools/embed_glsl.py", .args = &.{"--check"} },
         };
         for (checks) |check| {
             const run_check = b.addSystemCommand(&.{python});

@@ -44,7 +44,7 @@ cmake --install build --prefix "$HOME/.local"
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `VEDUTA_ENABLE_GLSL` | `ON` | Embed GLSL snippets (requires Python 3 at build time); `OFF` builds CPU-only math with `vd_glsl_ray()` / `vd_glsl_direct()` returning `NULL`. |
+| `VEDUTA_ENABLE_GLSL` | `ON` | Embed the checked-in GLSL snippets; `OFF` builds CPU-only math with `vd_glsl_ray()` / `vd_glsl_direct()` returning `NULL`. |
 | `VEDUTA_BUILD_SHARED` | `OFF` | `ON` builds and installs a shared library with explicit visibility/export annotations. |
 | `VEDUTA_BUILD_TESTS` | top-level `ON` | Builds C tests and portable repository checks. |
 | `VEDUTA_BUILD_GL_PARITY_TESTS` | `ON` | Builds the OpenGL/GLFW shader parity test when GLSL and OpenGL are available. |
@@ -86,9 +86,16 @@ zig build -Dglsl=false
 zig build -Dshared=true
 ```
 
-`-Dglsl` defaults to `true` and requires Python 3 at build time; `-Dshared` defaults to `false`, matching CMake.
+`-Dglsl` defaults to `true` and embeds the checked-in GLSL snippets; `-Dshared` defaults to `false`, matching CMake.
 `zig build` installs into `zig-out/`; `python3 tests/check_zig_install.py`
 verifies the installed tree.
+
+GLSL changes are not generated during the build. Regenerate the checked-in
+embedding source after editing `glsl/*.glsl`:
+
+```sh
+python3 tools/embed_glsl.py src/veduta_glsl.c
+```
 
 ## Minimal C example
 
