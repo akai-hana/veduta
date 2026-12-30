@@ -249,8 +249,9 @@ Resolved value with public fields
 .Ft blend ,
 .Ft hfov_deg ,
 .Ft aspect ,
+.Ft scale_a ,
 and
-.Ft scale[4] .
+.Ft scale_b .
 Fields are read-only by contract: build with
 .Fn vd_projector_init ,
 .Fn vd_projector_create ,
@@ -259,14 +260,14 @@ or
 and modify with
 .Fn vd_projector_reconfigure .
 .It Vt vd_projection_uniforms
-Exact shader snapshot with fields
+Exact minimal shader snapshot with fields
 .Ft aspect ,
-.Ft scale[4] ,
+.Ft scale_a ,
+.Ft scale_b ,
 .Ft projection_a ,
 .Ft projection_b ,
-.Ft blend ,
 and
-.Ft hfov_deg .
+.Ft blend .
 .El
 .Sh PROJECTION DEFINITIONS
 Each projection has metadata, a horizontal scale, closed-form inverse and
@@ -448,9 +449,9 @@ finite horizontal FOV in
 .Li [1, 360] ,
 finite aspect in
 .Li [0.001, 1000] ,
-all four scales finite and at least
+both active scales finite and at least
 .Dv VD_INTERNAL_MIN_SCALE ,
-and every scale equal to its recomputed value within the validation
+and each active scale equal to its recomputed value within the validation
 tolerance documented under CONSTANTS AND FIXED LIMITS.
 Otherwise it returns
 .Dv VD_INVALID .
@@ -834,11 +835,11 @@ The snapshot structure and primary functions are:
 .Bd -literal -offset indent
 struct vdProjectorUniforms {
     float aspect;
-    vec4 scale;
+    float scale_a;
+    float scale_b;
     int projection_a;
     int projection_b;
     float blend;
-    float hfov_deg;
 };
 
 bool vd_screen_to_ray_checked(vec2 ndc,
@@ -858,15 +859,15 @@ vec4 vd_direct_clip(vec3 view_pos, vdProjectorUniforms u,
 .Pp
 Populate the snapshot with
 .Fn vd_projector_uniforms ,
-mapping
-.Ft scale[4]
-to
-.Ft vec4
-and integer projection IDs to the two integer fields.
-GLSL validation mirrors C: finite ranges for aspect, horizontal FOV, blend,
-and near/far planes; valid canonical projection IDs; all four scales finite
-and consistent with the horizontal FOV; finite inputs; and the same domain,
-singularity, and Newton failure rules.
+mapping active
+.Ft scale_a
+and
+.Ft scale_b
+directly and integer projection IDs to the two integer fields.
+Plain GLSL functions are trusted fast paths; checked variants mirror C
+validation for finite aspect/blend, valid canonical projection IDs, and finite
+active scales. Both paths share the same input, domain, singularity, and
+Newton failure rules.
 .Pp
 Sentinel functions return zero on failure:
 .Ft vec3(0)
@@ -1033,14 +1034,7 @@ Resolve a projector once, then use either inverse or direct mapping:
 .Bd -literal -offset indent
 #include <veduta.h>
 
-vd_lens_config lens = {
-    .mode = VD_LENS_AUTO,
-    .fov_deg = 120.0f,
-    .projection_a = VD_RECTILINEAR,
-    .projection_b = VD_RECTILINEAR,
-    .blend = 0.0f,
-};
-vd_projector proj = vd_projector_init(&lens, aspect);
+vd_projector proj = vd_projector_auto(120.0f, aspect);
 
 float ray[3];
 if (vd_screen_to_ray(&proj, ndc_x, ndc_y, ray) == VD_OK) {
@@ -1049,8 +1043,8 @@ if (vd_screen_to_ray(&proj, ndc_x, ndc_y, ray) == VD_OK) {
 
 vd_projection_uniforms u;
 if (vd_projector_uniforms(&proj, &u)) {
-    /* upload u.aspect, u.scale, u.projection_a/b,
-     * u.blend, and u.hfov_deg */
+    /* upload u.aspect, u.scale_a, u.scale_b,
+     * u.projection_a/b, and u.blend */
 }
 
 vd_direct_support support = vd_projector_direct_support(&proj);
@@ -1072,14 +1066,14 @@ uniform in GLSL:
 
 uniform vec2 uNdc;
 uniform float uAspect;
-uniform vec4 uScales;
+uniform float uScaleA;
+uniform float uScaleB;
 uniform ivec2 uProj;
 uniform float uBlend;
-uniform float uHfov;
 
 void main() {
     vdProjectorUniforms u = vdProjectorUniforms(
-        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);
+        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);
     vec3 ray = vd_screen_to_ray(uNdc, u);
     if (all(equal(ray, vec3(0.0)))) {
         /* failure sentinel */

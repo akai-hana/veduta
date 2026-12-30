@@ -102,13 +102,13 @@ test "projector sanitization, snapshots, and malformed rejection" {
     try std.testing.expectEqual(@as(f32, 0.0), sanitized.blend);
     try std.testing.expectEqual(@as(f32, 90.0), sanitized.hfov_deg);
     try std.testing.expectEqual(@as(f32, vd.max_aspect), sanitized.aspect);
-    for (sanitized.scale) |scale| {
-        try std.testing.expect(std.math.isFinite(scale) and scale > 0.0);
-    }
+    try std.testing.expect(std.math.isFinite(sanitized.scale_a) and sanitized.scale_a > 0.0);
+    try std.testing.expect(std.math.isFinite(sanitized.scale_b) and sanitized.scale_b > 0.0);
 
     var uniforms: vd.ProjectionUniforms = undefined;
     try std.testing.expect(vd.c.vd_projector_uniforms(&sanitized, &uniforms) == 1);
-    try std.testing.expectEqual(sanitized.hfov_deg, uniforms.hfov_deg);
+    try std.testing.expectEqual(sanitized.scale_a, uniforms.scale_a);
+    try std.testing.expectEqual(sanitized.scale_b, uniforms.scale_b);
     try std.testing.expectEqual(@as(f32, sanitized.aspect), uniforms.aspect);
     try std.testing.expectEqual(@as(c_int, @intCast(sanitized.projection_a)), uniforms.projection_a);
 
@@ -142,11 +142,11 @@ test "projector sanitization, snapshots, and malformed rejection" {
     try std.testing.expect(vd.c.vd_projector_validate(&bad) == vd.invalid);
     var bad_uniforms: vd.ProjectionUniforms = .{
         .aspect = 1.0,
-        .scale = .{ 1.0, 1.0, 1.0, 1.0 },
+        .scale_a = 1.0,
+        .scale_b = 1.0,
         .projection_a = 1,
         .projection_b = 2,
         .blend = 0.5,
-        .hfov_deg = 100.0,
     };
     try std.testing.expect(vd.c.vd_projector_uniforms(&bad, &bad_uniforms) == 0);
     try std.testing.expectEqual(@as(f32, 0.0), bad_uniforms.aspect);

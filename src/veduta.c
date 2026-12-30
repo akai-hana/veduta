@@ -14,7 +14,6 @@
 typedef struct vd_projection_ops {
     vd_projection_info info;
     vd_projection id;
-    unsigned scale_slot;
     float (*hfov_scale)(float hfov_deg);
     float (*hfov_to_vfov)(float hfov_deg, float aspect);
     float (*vfov_to_hfov)(float vfov_deg, float aspect);
@@ -401,7 +400,6 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
     {
         .info = { "rectilinear", VD_PROJ_MAX_HFOV_RECTILINEAR, 0.0f, 0u },
         .id = VD_RECTILINEAR,
-        .scale_slot = 0u,
         .hfov_scale = rectilinear_hfov_scale,
         .hfov_to_vfov = rectilinear_hfov_to_vfov,
         .vfov_to_hfov = rectilinear_vfov_to_hfov,
@@ -411,7 +409,6 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
     {
         .info = { "panini", VD_PROJ_MAX_HFOV_PANINI, 1.0f, VD_INFO_ANTIPODE },
         .id = VD_PANINI,
-        .scale_slot = 1u,
         .hfov_scale = panini_hfov_scale,
         .hfov_to_vfov = panini_hfov_to_vfov,
         .vfov_to_hfov = panini_vfov_to_hfov,
@@ -422,7 +419,6 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .info = { "stereographic", VD_PROJ_MAX_HFOV_STEREOGRAPHIC, 1.5f,
                   VD_INFO_ANTIPODE },
         .id = VD_STEREOGRAPHIC,
-        .scale_slot = 2u,
         .hfov_scale = stereographic_hfov_scale,
         .hfov_to_vfov = stereographic_hfov_to_vfov,
         .vfov_to_hfov = stereographic_vfov_to_hfov,
@@ -433,7 +429,6 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .info = { "mercator", VD_PROJ_MAX_HFOV_MERCATOR, 2.0f,
                   VD_INFO_POLES | VD_INFO_SEAM },
         .id = VD_MERCATOR,
-        .scale_slot = 3u,
         .hfov_scale = mercator_hfov_scale,
         .hfov_to_vfov = mercator_hfov_to_vfov,
         .vfov_to_hfov = mercator_vfov_to_hfov,
@@ -444,7 +439,6 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .info = { "equirectangular", VD_PROJ_MAX_HFOV_EQUIRECTANGULAR, 2.0f,
                   VD_INFO_POLES | VD_INFO_SEAM },
         .id = VD_EQUIRECTANGULAR,
-        .scale_slot = 3u,
         .hfov_scale = equirectangular_hfov_scale,
         .hfov_to_vfov = equirectangular_hfov_to_vfov,
         .vfov_to_hfov = equirectangular_vfov_to_hfov,
@@ -536,14 +530,10 @@ vd_projector vd_projector_create(
     projector.blend = blend;
     projector.hfov_deg = sanitize_hfov(hfov_deg);
     projector.aspect = sanitize_aspect(aspect);
-    projector.scale[0] = 1.0f;
-    projector.scale[1] = 1.0f;
-    projector.scale[2] = 1.0f;
-    projector.scale[3] = 1.0f;
-    for (int i = 0; i < VD_PROJ_COUNT; i++) {
-        const vd_projection_ops *ops = &projection_ops[i];
-        projector.scale[ops->scale_slot] = ops->hfov_scale(projector.hfov_deg);
-    }
+    projector.scale_a =
+        ops_for(projection_a)->hfov_scale(projector.hfov_deg);
+    projector.scale_b =
+        ops_for(projection_b)->hfov_scale(projector.hfov_deg);
     return projector;
 }
 
@@ -628,15 +618,12 @@ static int projector_is_valid(const vd_projector *projector)
         projector->aspect > VD_MAX_ASPECT) {
         return 0;
     }
-    for (unsigned i = 0; i < 4u; i++) {
-        if (!valid_scale(projector->scale[i])) return 0;
-    }
-    for (int i = 0; i < VD_PROJ_COUNT; i++) {
-        const vd_projection_ops *ops = &projection_ops[i];
-        float expected = ops->hfov_scale(projector->hfov_deg);
-        float actual = projector->scale[ops->scale_slot];
-        if (!scale_matches(actual, expected)) return 0;
-    }
+    float expected_a =
+        ops_for(projector->projection_a)->hfov_scale(projector->hfov_deg);
+    float expected_b =
+        ops_for(projector->projection_b)->hfov_scale(projector->hfov_deg);
+    if (!scale_matches(projector->scale_a, expected_a)) return 0;
+    if (!scale_matches(projector->scale_b, expected_b)) return 0;
     return 1;
 }
 
@@ -654,14 +641,11 @@ int vd_projector_uniforms(
     if (!projector_is_valid(projector)) return 0;
 
     out->aspect = projector->aspect;
-    out->scale[0] = projector->scale[0];
-    out->scale[1] = projector->scale[1];
-    out->scale[2] = projector->scale[2];
-    out->scale[3] = projector->scale[3];
+    out->scale_a = projector->scale_a;
+    out->scale_b = projector->scale_b;
     out->projection_a = (int)projector->projection_a;
     out->projection_b = (int)projector->projection_b;
     out->blend = projector->blend;
-    out->hfov_deg = projector->hfov_deg;
     return 1;
 }
 
@@ -679,6 +663,14 @@ float vd_projector_curvature(const vd_projector *projector)
     return curvature_a + (curvature_b - curvature_a) * projector->blend;
 }
 
+static float active_scale(
+    const vd_projector *projector,
+    vd_projection projection)
+{
+    if (projection == projector->projection_a) return projector->scale_a;
+    return projector->scale_b;
+}
+
 /* Inverse mapping for one projection: unscaled display coords -> unit
  * forward-positive ray (x right, y up, z forward). */
 static int inverse_component(
@@ -692,7 +684,7 @@ static int inverse_component(
     const vd_projection_ops *ops = ops_for(projection);
     if (ops == NULL) return 0;
     float ndc[2] = { cx, cy };
-    return ops->inverse(projector->scale[ops->scale_slot], ndc, out);
+    return ops->inverse(active_scale(projector, projection), ndc, out);
 }
 
 /* Resolve one projection or an unnormalized convex blend of both; returns 0
@@ -811,7 +803,7 @@ static vd_status forward_component(
     float q[3];
     if (!normalize3(p, q)) return VD_INVALID;
     float out[2] = { 0.0f, 0.0f };
-    int status = ops->forward(projector->scale[ops->scale_slot], q, out);
+    int status = ops->forward(active_scale(projector, projection), q, out);
     if (status != VD_OK) {
         out[0] = out[1] = 0.0f;
     }

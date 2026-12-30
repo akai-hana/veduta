@@ -133,12 +133,12 @@ typedef struct vd_lens_config {
  * Resolved projector value. Read-only by contract; construct with
  * vd_projector_init/create/auto and modify with vd_projector_reconfigure.
  *
- * scale[0..3] = (rectilinear, Panini, stereographic, Mercator/equirectangular)
- * computed from hfov_deg and capped at each projection maximum. A projector is
- * valid iff both projection IDs are valid and projection_a <= projection_b,
- * blend is finite in [0, 1], hfov_deg is finite in [1, 360], aspect is finite
- * in [0.001, 1000], and every scale is finite and matches its recomputed value
- * within the documented validation tolerance. Interior blends are canonical:
+ * scale_a and scale_b are the active projection scales computed from hfov_deg
+ * and capped at each projection's maximum. A projector is valid iff both
+ * projection IDs are valid and projection_a <= projection_b, blend is finite
+ * in [0, 1], hfov_deg is finite in [1, 360], aspect is finite in [0.001, 1000],
+ * and both active scales are finite and match their recomputed values within
+ * the documented validation tolerance. Interior blends are canonical:
  * constructors order the pair by projection ID and invert blend when swapping,
  * so mapping is symmetric (A,B,t) == (B,A,1-t).
  */
@@ -148,7 +148,8 @@ typedef struct vd_projector {
     float blend;
     float hfov_deg;
     float aspect;
-    float scale[4];
+    float scale_a;
+    float scale_b;
 } vd_projector;
 
 /* Primary constructor: resolve lens settings. NULL lens means auto at 90
@@ -181,14 +182,15 @@ VD_API vd_status vd_projector_reconfigure(
     const vd_lens_config *lens,
     float aspect);
 
-/* Exact shader snapshot derived from a valid projector. */
+/* Exact minimal shader snapshot derived from a valid projector. Contains only
+ * the active projection scales; no hfov or all-projection scale table. */
 typedef struct vd_projection_uniforms {
     float aspect;
-    float scale[4];
+    float scale_a;
+    float scale_b;
     int projection_a;
     int projection_b;
     float blend;
-    float hfov_deg;
 } vd_projection_uniforms;
 
 /* Copies the exact shader snapshot from a valid projector. Returns 1 on
@@ -281,8 +283,8 @@ VD_API int vd_projector_direct_mapping_supported(const vd_projector *projector);
  *
  * vd_glsl_ray() defines:
  *   struct vdProjectorUniforms {
- *       float aspect; vec4 scale; int projection_a; int projection_b;
- *       float blend; float hfov_deg;
+ *       float aspect; float scale_a; float scale_b;
+ *       int projection_a; int projection_b; float blend;
  *   };
  *   bool vd_screen_to_ray_checked(vec2 ndc, vdProjectorUniforms u, out vec3 ray);
  *   vec3 vd_screen_to_ray(vec2 ndc, vdProjectorUniforms u);
@@ -295,11 +297,11 @@ VD_API int vd_projector_direct_mapping_supported(const vd_projector *projector);
  *   vec4 vd_direct_clip(vec3 view_pos, vdProjectorUniforms u,
  *                       float near_plane, float far_plane);
  *
- * u is built from vd_projection_uniforms (scale -> vec4, projection_a/b).
- * The plain functions are trusted fast paths: they skip uniform-structure
- * validation and only reject bad inputs/domains. The *_checked variants
- * validate hfov, aspect, scales, projections, blend, and near/far with the
- * same limits as C (including scale/hfov consistency) before mapping.
+ * u is built from vd_projection_uniforms (aspect, scale_a/b, projection_a/b,
+ * blend). The plain functions are trusted fast paths: they skip
+ * uniform-structure validation and only reject bad inputs/domains. The
+ * *_checked variants validate aspect, active scales, projections, blend, and
+ * near/far with the same bounds as C before mapping.
  * Failure sentinels are vec3(0)/vec2(0)/vec4(0). vec3(0) is never a valid unit
  * ray; vec2(0) is both a valid optical-axis result and the failure sentinel;
  * use the *_checked variants when the axis/failure distinction or untrusted

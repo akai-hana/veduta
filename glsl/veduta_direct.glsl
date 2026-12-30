@@ -54,10 +54,8 @@ bool vd_fblend(vec3 p, vdProjectorUniforms u, out vec2 c) {
     else
         basis_u = normalize(cross(t, vec3(1.0, 0.0, 0.0)));
     vec3 basis_v = cross(t, basis_u);
-    float sa = vd_projection_scale_for(u.projection_a, u.scale);
-    float sb = vd_projection_scale_for(u.projection_b, u.scale);
-    if (!vd_fcomp(t, u.projection_a, sa, c)) {
-        if (!vd_fcomp(t, u.projection_b, sb, c)) return false;
+    if (!vd_fcomp(t, u.projection_a, u.scale_a, c)) {
+        if (!vd_fcomp(t, u.projection_b, u.scale_b, c)) return false;
     }
     const float eps = VD_INTERNAL_BLEND_NEWTON_EPS;
     for (int i = 0; i < VD_INTERNAL_BLEND_MAX_ITERATIONS; i++) {
@@ -96,11 +94,9 @@ bool vd_fblend(vec3 p, vdProjectorUniforms u, out vec2 c) {
 bool vd_fwd(vec3 p, vdProjectorUniforms u, out vec2 c) {
     c = vec2(0.0);
     if (u.blend <= 0.0 || u.projection_a == u.projection_b)
-        return vd_fcomp(p, u.projection_a,
-            vd_projection_scale_for(u.projection_a, u.scale), c);
+        return vd_fcomp(p, u.projection_a, u.scale_a, c);
     if (u.blend >= 1.0)
-        return vd_fcomp(p, u.projection_b,
-            vd_projection_scale_for(u.projection_b, u.scale), c);
+        return vd_fcomp(p, u.projection_b, u.scale_b, c);
     return vd_fblend(p, u, c);
 }
 

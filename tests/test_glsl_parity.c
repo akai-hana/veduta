@@ -191,16 +191,16 @@ static GLuint make_program(void)
         "uniform vec3 uDir;\n"
         "uniform vec3 uViewPos;\n"
         "uniform float uAspect;\n"
-        "uniform vec4 uScales;\n"
+        "uniform float uScaleA;\n"
+        "uniform float uScaleB;\n"
         "uniform ivec2 uProj;\n"
         "uniform float uBlend;\n"
-        "uniform float uHfov;\n"
         "uniform float uNear;\n"
         "uniform float uFar;\n"
         "out vec4 fragColor;\n"
         "void main() {\n"
         "    vdProjectorUniforms u = vdProjectorUniforms(\n"
-        "        uAspect, uScales, uProj.x, uProj.y, uBlend, uHfov);\n"
+        "        uAspect, uScaleA, uScaleB, uProj.x, uProj.y, uBlend);\n"
         "    if (uMode == 0) {\n"
         "        vec3 ray = vd_screen_to_ray(uNdc, u);\n"
         "        fragColor = vec4(ray, 0.0);\n"
@@ -282,10 +282,10 @@ typedef struct Renderer {
     GLint dir;
     GLint view_pos;
     GLint aspect;
-    GLint scales;
+    GLint scale_a;
+    GLint scale_b;
     GLint proj;
     GLint blend;
-    GLint hfov;
     GLint near_plane;
     GLint far_plane;
     int checked;
@@ -302,15 +302,16 @@ static int renderer_init(Renderer *r)
     r->dir = glGetUniformLocation(r->program, "uDir");
     r->view_pos = glGetUniformLocation(r->program, "uViewPos");
     r->aspect = glGetUniformLocation(r->program, "uAspect");
-    r->scales = glGetUniformLocation(r->program, "uScales");
+    r->scale_a = glGetUniformLocation(r->program, "uScaleA");
+    r->scale_b = glGetUniformLocation(r->program, "uScaleB");
     r->proj = glGetUniformLocation(r->program, "uProj");
     r->blend = glGetUniformLocation(r->program, "uBlend");
-    r->hfov = glGetUniformLocation(r->program, "uHfov");
     r->near_plane = glGetUniformLocation(r->program, "uNear");
     r->far_plane = glGetUniformLocation(r->program, "uFar");
     if (r->mode < 0 || r->ndc < 0 || r->dir < 0 || r->view_pos < 0 ||
-        r->aspect < 0 || r->scales < 0 || r->proj < 0 || r->blend < 0 ||
-        r->hfov < 0 || r->near_plane < 0 || r->far_plane < 0) {
+        r->aspect < 0 || r->scale_a < 0 || r->scale_b < 0 ||
+        r->proj < 0 || r->blend < 0 ||
+        r->near_plane < 0 || r->far_plane < 0) {
         fprintf(stderr, "missing GLSL uniform location\n");
         return 0;
     }
@@ -349,11 +350,10 @@ static void renderer_upload_uniforms(
 {
     glUseProgram(r->program);
     glUniform1f(r->aspect, u->aspect);
-    glUniform4f(r->scales, u->scale[0], u->scale[1],
-                u->scale[2], u->scale[3]);
+    glUniform1f(r->scale_a, u->scale_a);
+    glUniform1f(r->scale_b, u->scale_b);
     glUniform2i(r->proj, (GLint)u->projection_a, (GLint)u->projection_b);
     glUniform1f(r->blend, u->blend);
-    glUniform1f(r->hfov, u->hfov_deg);
 }
 
 static void renderer_upload_lens(const Renderer *r, const vd_projector *p)
@@ -371,14 +371,11 @@ static void renderer_upload_raw(const Renderer *r, const vd_projector *p)
 {
     vd_projection_uniforms u;
     u.aspect = p->aspect;
-    u.scale[0] = p->scale[0];
-    u.scale[1] = p->scale[1];
-    u.scale[2] = p->scale[2];
-    u.scale[3] = p->scale[3];
+    u.scale_a = p->scale_a;
+    u.scale_b = p->scale_b;
     u.projection_a = (int)p->projection_a;
     u.projection_b = (int)p->projection_b;
     u.blend = p->blend;
-    u.hfov_deg = p->hfov_deg;
     renderer_upload_uniforms(r, &u);
 }
 
@@ -643,7 +640,7 @@ int main(void)
 
     bad = vd_projector_create(
         VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f, 100.0f, aspect);
-    bad.scale[2] = 0.0f;
+    bad.scale_a = 0.0f;
     renderer_upload_raw(&renderer, &bad);
     run_cases(&renderer, &bad, "bad_scale");
 
@@ -655,27 +652,9 @@ int main(void)
 
     bad = vd_projector_create(
         VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
-    bad.hfov_deg = 0.0f;
+    bad.scale_b = NAN;
     renderer_upload_raw(&renderer, &bad);
-    run_cases(&renderer, &bad, "bad_hfov_low");
-
-    bad = vd_projector_create(
-        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
-    bad.hfov_deg = 361.0f;
-    renderer_upload_raw(&renderer, &bad);
-    run_cases(&renderer, &bad, "bad_hfov_high");
-
-    bad = vd_projector_create(
-        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
-    bad.hfov_deg = 101.0f;
-    renderer_upload_raw(&renderer, &bad);
-    run_cases(&renderer, &bad, "bad_hfov_mismatch");
-
-    bad = vd_projector_create(
-        VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
-    bad.scale[0] += 0.25f;
-    renderer_upload_raw(&renderer, &bad);
-    run_cases(&renderer, &bad, "bad_scale_drift");
+    run_cases(&renderer, &bad, "bad_scale_b");
 
     bad = vd_projector_create(
         VD_PANINI, VD_MERCATOR, 0.5f, 120.0f, aspect);

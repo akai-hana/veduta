@@ -58,11 +58,7 @@ def main() -> int:
         "VD_PROJ_EQUIRECTANGULAR",
         "VD_MIN_ASPECT",
         "VD_MAX_ASPECT",
-        "VD_MIN_HFOV_DEG",
-        "VD_MAX_HFOV_DEG",
         "VD_INTERNAL_MIN_SCALE",
-        "VD_INTERNAL_SCALE_REL_TOL",
-        "VD_INTERNAL_SCALE_ABS_TOL",
     ):
         if required not in referenced:
             errors.append(f"GLSL snippets do not reference shared constant {required}")

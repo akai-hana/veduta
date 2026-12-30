@@ -62,10 +62,7 @@ static int projector_all_finite(const vd_projector *p)
     if (!isfinite(p->blend) || !isfinite(p->hfov_deg) || !isfinite(p->aspect)) {
         return 0;
     }
-    for (int i = 0; i < 4; i++) {
-        if (!isfinite(p->scale[i])) return 0;
-    }
-    return 1;
+    return isfinite(p->scale_a) && isfinite(p->scale_b);
 }
 
 static void test_info(void)
@@ -401,7 +398,8 @@ static void test_authoritative_state(void)
     CHECK(reversed.blend == expected.blend);
     CHECK(reversed.hfov_deg == expected.hfov_deg);
     CHECK(reversed.aspect == expected.aspect);
-    for (int i = 0; i < 4; i++) CHECK(reversed.scale[i] == expected.scale[i]);
+    CHECK(reversed.scale_a == expected.scale_a);
+    CHECK(reversed.scale_b == expected.scale_b);
 
     vd_projector asym = vd_projector_create(
         VD_MERCATOR, VD_PANINI, 0.25f, 140.0f, 1.6f);
@@ -414,12 +412,10 @@ static void test_authoritative_state(void)
     vd_projection_uniforms u;
     CHECK(vd_projector_uniforms(&base, &u) == 1);
     CHECK(u.aspect == base.aspect);
-    CHECK(u.scale[0] == base.scale[0] && u.scale[1] == base.scale[1]);
-    CHECK(u.scale[2] == base.scale[2] && u.scale[3] == base.scale[3]);
+    CHECK(u.scale_a == base.scale_a && u.scale_b == base.scale_b);
     CHECK(u.projection_a == (int)base.projection_a);
     CHECK(u.projection_b == (int)base.projection_b);
     CHECK(u.blend == base.blend);
-    CHECK(u.hfov_deg == base.hfov_deg);
 
     /* Reconfiguration is the only supported mutator and sanitizes atomically. */
     vd_projector target = base;
@@ -448,9 +444,9 @@ static void test_authoritative_state(void)
     CHECK(vd_projector_reconfigure(null_projector, &lens, 1.0f) == VD_INVALID);
     CHECK(memcmp(&saved, &target, sizeof(target)) == 0);
 
-    /* Inconsistent derived scales are rejected consistently everywhere. */
+    /* Inconsistent active scales are rejected consistently everywhere. */
     vd_projector drift = base;
-    drift.scale[3] = drift.scale[3] * 1.01f + 0.001f;
+    drift.scale_b = drift.scale_b * 1.01f + 0.001f;
     expect_malformed_projector(drift);
 }
 
@@ -458,10 +454,9 @@ static void check_zero_uniforms(const vd_projection_uniforms *u,
                                 const char *file, int line)
 {
     check(u->aspect == 0.0f &&
-          u->scale[0] == 0.0f && u->scale[1] == 0.0f &&
-          u->scale[2] == 0.0f && u->scale[3] == 0.0f &&
+          u->scale_a == 0.0f && u->scale_b == 0.0f &&
           u->projection_a == 0 && u->projection_b == 0 &&
-          u->blend == 0.0f && u->hfov_deg == 0.0f,
+          u->blend == 0.0f,
           "uniform snapshot is zeroed", file, line);
 }
 
@@ -481,7 +476,7 @@ static void expect_malformed_projector(vd_projector p)
     CHECK_ZERO4(clip);
 
     vd_projection_uniforms u = {
-        1.0f, { 1.0f, 2.0f, 3.0f, 4.0f }, 1, 2, 0.5f, 100.0f
+        1.0f, 2.0f, 3.0f, 1, 2, 0.5f
     };
     CHECK(vd_projector_uniforms(&p, &u) == 0);
     check_zero_uniforms(&u, __FILE__, __LINE__);
@@ -512,13 +507,25 @@ static void test_malformed_projector(void)
     p = base; p.aspect = 1001.0f; expect_malformed_projector(p);
     p = base; p.aspect = NAN; expect_malformed_projector(p);
     p = base; p.aspect = INFINITY; expect_malformed_projector(p);
-    for (int i = 0; i < 4; i++) {
-        p = base; p.scale[i] = 0.0f; expect_malformed_projector(p);
-        p = base; p.scale[i] = -1.0f; expect_malformed_projector(p);
-        p = base; p.scale[i] = 5e-7f; expect_malformed_projector(p);
-        p = base; p.scale[i] = NAN; expect_malformed_projector(p);
-        p = base; p.scale[i] = INFINITY; expect_malformed_projector(p);
-        p = base; p.scale[i] = p.scale[i] + 0.25f;
+    for (int i = 0; i < 2; i++) {
+        p = base;
+        float *scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale = 0.0f; expect_malformed_projector(p);
+        p = base;
+        scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale = -1.0f; expect_malformed_projector(p);
+        p = base;
+        scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale = 5e-7f; expect_malformed_projector(p);
+        p = base;
+        scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale = NAN; expect_malformed_projector(p);
+        p = base;
+        scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale = INFINITY; expect_malformed_projector(p);
+        p = base;
+        scale = i == 0 ? &p.scale_a : &p.scale_b;
+        *scale += 0.25f;
         expect_malformed_projector(p);
     }
     /* Descending canonical pairs are rejected even if scales are intact. */
@@ -544,7 +551,7 @@ static void test_malformed_projector(void)
     rect.aspect = NAN;
     CHECK(vd_projector_direct_supported(&rect) == 0);
     rect = vd_projector_create(VD_RECTILINEAR, VD_RECTILINEAR, 0.0f, 70.0f, 1.6f);
-    rect.scale[0] = NAN;
+    rect.scale_a = NAN;
     CHECK(vd_projector_direct_supported(&rect) == 0);
 }
 
@@ -655,7 +662,8 @@ static void test_blend_contract(void)
         CHECK_NEAR(ab.blend, ba.blend, 1e-7);
         CHECK(ab.hfov_deg == ba.hfov_deg);
         CHECK(ab.aspect == ba.aspect);
-        for (int s = 0; s < 4; s++) CHECK_NEAR(ab.scale[s], ba.scale[s], 1e-6);
+        CHECK_NEAR(ab.scale_a, ba.scale_a, 1e-6);
+        CHECK_NEAR(ab.scale_b, ba.scale_b, 1e-6);
         CHECK(vd_projector_curvature(&ab) == vd_projector_curvature(&ba));
 
         for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {

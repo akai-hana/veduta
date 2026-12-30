@@ -138,17 +138,17 @@ defined by the snippets.
 
 uniform vec2 uNdc;        // display coordinates in [-1, 1]
 uniform float uAspect;    // uniforms.aspect
-uniform vec4 uScale;      // uniforms.scale
+uniform float uScaleA;    // uniforms.scale_a
+uniform float uScaleB;    // uniforms.scale_b
 uniform ivec2 uProjection; // uniforms.projection_a, projection_b
 uniform float uBlend;     // uniforms.blend
-uniform float uHfov;      // uniforms.hfov_deg
 
 out vec3 fragColor;
 
 void main()
 {
     vdProjectorUniforms u = vdProjectorUniforms(
-        uAspect, uScale, uProjection.x, uProjection.y, uBlend, uHfov);
+        uAspect, uScaleA, uScaleB, uProjection.x, uProjection.y, uBlend);
 
     vec3 ray;
     if (!vd_screen_to_ray_checked(uNdc, u, ray)) {

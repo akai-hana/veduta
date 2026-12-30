@@ -9,64 +9,21 @@ bool vd_proj_ok(int p) { return p >= 0 && p < VD_PROJ_COUNT; }
 
 struct vdProjectorUniforms {
     float aspect;
-    vec4 scale;
+    float scale_a;
+    float scale_b;
     int projection_a;
     int projection_b;
     float blend;
-    float hfov_deg;
 };
-
-// Paired with the C projection descriptor scale functions.
-float vd_projection_scale_for_hfov(int p, float hfov_deg) {
-    if (!vd_proj_ok(p)) return -1.0;
-    float max_hfov = -1.0;
-    if (p == VD_PROJ_RECTILINEAR) max_hfov = VD_PROJ_MAX_HFOV_RECTILINEAR;
-    else if (p == VD_PROJ_PANINI) max_hfov = VD_PROJ_MAX_HFOV_PANINI;
-    else if (p == VD_PROJ_STEREOGRAPHIC)
-        max_hfov = VD_PROJ_MAX_HFOV_STEREOGRAPHIC;
-    else if (p == VD_PROJ_MERCATOR) max_hfov = VD_PROJ_MAX_HFOV_MERCATOR;
-    else if (p == VD_PROJ_EQUIRECTANGULAR)
-        max_hfov = VD_PROJ_MAX_HFOV_EQUIRECTANGULAR;
-    float h = min(max(hfov_deg, VD_MIN_HFOV_DEG), VD_MAX_HFOV_DEG);
-    h = min(h, max_hfov);
-    float f = radians(h);
-    if (p == VD_PROJ_RECTILINEAR) return tan(f * 0.5);
-    if (p == VD_PROJ_PANINI) return 2.0 * tan(f * 0.25);
-    if (p == VD_PROJ_STEREOGRAPHIC) return tan(f * 0.25);
-    return f * 0.5;
-}
-
-float vd_projection_scale_for(int p, vec4 s) {
-    if (p == VD_PROJ_RECTILINEAR) return s.x;
-    if (p == VD_PROJ_PANINI) return s.y;
-    if (p == VD_PROJ_STEREOGRAPHIC) return s.z;
-    if (p == VD_PROJ_MERCATOR || p == VD_PROJ_EQUIRECTANGULAR) return s.w;
-    return s.x;
-}
-
-bool vd_scale_matches(float actual, float expected) {
-    if (!vd_scale_ok(actual) || !vd_finite(expected) ||
-        expected < VD_INTERNAL_MIN_SCALE) return false;
-    float tolerance = max(VD_INTERNAL_SCALE_ABS_TOL,
-        VD_INTERNAL_SCALE_REL_TOL * max(1.0, abs(expected)));
-    return abs(actual - expected) <= tolerance;
-}
 
 bool vd_uniforms_ok(vdProjectorUniforms u) {
     if (!vd_finite(u.aspect) ||
         u.aspect < VD_MIN_ASPECT || u.aspect > VD_MAX_ASPECT) return false;
-    if (!vd_finite(u.hfov_deg) ||
-        u.hfov_deg < VD_MIN_HFOV_DEG || u.hfov_deg > VD_MAX_HFOV_DEG)
-        return false;
     if (!vd_finite(u.blend) || u.blend < 0.0 || u.blend > 1.0)
         return false;
     if (!vd_proj_ok(u.projection_a) || !vd_proj_ok(u.projection_b) ||
         u.projection_a > u.projection_b) return false;
-    for (int p = 0; p < VD_PROJ_COUNT; p++) {
-        if (!vd_scale_matches(vd_projection_scale_for(p, u.scale),
-                vd_projection_scale_for_hfov(p, u.hfov_deg)))
-            return false;
-    }
+    if (!vd_scale_ok(u.scale_a) || !vd_scale_ok(u.scale_b)) return false;
     return true;
 }
 
@@ -120,16 +77,12 @@ bool vd_inverse_component(vec2 c, int p, float s, out vec3 r) {
 bool vd_inverse_unorm(vec2 c, vdProjectorUniforms u, out vec3 r) {
     r = vec3(0.0);
     if (u.blend <= 0.0 || u.projection_a == u.projection_b)
-        return vd_inverse_component(c, u.projection_a,
-            vd_projection_scale_for(u.projection_a, u.scale), r);
+        return vd_inverse_component(c, u.projection_a, u.scale_a, r);
     if (u.blend >= 1.0)
-        return vd_inverse_component(c, u.projection_b,
-            vd_projection_scale_for(u.projection_b, u.scale), r);
+        return vd_inverse_component(c, u.projection_b, u.scale_b, r);
     vec3 ra, rb;
-    if (!vd_inverse_component(c, u.projection_a,
-        vd_projection_scale_for(u.projection_a, u.scale), ra)) return false;
-    if (!vd_inverse_component(c, u.projection_b,
-        vd_projection_scale_for(u.projection_b, u.scale), rb)) return false;
+    if (!vd_inverse_component(c, u.projection_a, u.scale_a, ra)) return false;
+    if (!vd_inverse_component(c, u.projection_b, u.scale_b, rb)) return false;
     r = ra + (rb - ra) * u.blend;
     if (!vd_finite3(r)) { r = vec3(0.0); return false; }
     return true;
