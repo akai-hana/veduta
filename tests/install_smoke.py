@@ -251,6 +251,32 @@ def main() -> int:
             )
             return 1
 
+        example_source = scratch / "example-consumer"
+        shutil.copytree(ROOT / "examples" / "consumer", example_source)
+        example_build = scratch / "build-example-consumer"
+        run(
+            [
+                "cmake",
+                "-S",
+                str(example_source),
+                "-B",
+                str(example_build),
+                f"-DCMAKE_PREFIX_PATH={consumer_prefix}",
+                f"-DCMAKE_BUILD_TYPE={config}",
+            ]
+        )
+        run(["cmake", "--build", str(example_build), "--config", config, "--parallel"])
+        example_consumer = find_run_executable(example_build, "consumer")
+        example_output = run(
+            [str(example_consumer)], env=runtime_env(prefix)
+        ).strip()
+        if not example_output.startswith("rectilinear ray="):
+            print(
+                f"example consumer printed {example_output!r}",
+                file=sys.stderr,
+            )
+            return 1
+
         pc_file = required_names["veduta.pc"]
         relocated_pc = prefix / pc_file.relative_to(original_prefix)
         pkg_config = shutil.which("pkg-config") or shutil.which("pkgconf")

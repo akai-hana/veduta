@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.16)
-project(veduta VERSION 4.3.0 LANGUAGES C)
+project(veduta VERSION 4.4.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -12,6 +12,8 @@ else()
 endif()
 
 option(VEDUTA_BUILD_TESTS "Build Veduta tests" ${VEDUTA_IS_TOP_LEVEL})
+option(VEDUTA_BUILD_EXAMPLES "Build example programs" ${VEDUTA_IS_TOP_LEVEL})
+option(VEDUTA_BUILD_BENCHMARKS "Build benchmark harness" ${VEDUTA_IS_TOP_LEVEL})
 option(VEDUTA_BUILD_GL_PARITY_TESTS
     "Build optional OpenGL/GLFW runtime GLSL parity test when available" ON)
 option(VEDUTA_ENABLE_GLSL "Embed checked-in GLSL snippets in the library" ON)
@@ -179,11 +181,54 @@ function(veduta_add_python_test name script)
                 ${CMAKE_CURRENT_SOURCE_DIR}/${script} ${ARGN})
 endfunction()
 
+if(VEDUTA_BUILD_EXAMPLES)
+    veduta_add_c_test(veduta_example_cpu_ray examples/cpu_ray.c)
+    target_link_libraries(veduta_example_cpu_ray PRIVATE veduta)
+    veduta_add_c_test(veduta_example_direct_raster examples/direct_raster.c)
+    target_link_libraries(veduta_example_direct_raster PRIVATE veduta)
+    if(VEDUTA_ENABLE_GLSL)
+        find_package(OpenGL QUIET)
+        find_path(GLFW_INCLUDE_DIR NAMES GLFW/glfw3.h)
+        find_library(GLFW_LIBRARY NAMES glfw glfw3)
+        if(OpenGL_FOUND AND GLFW_INCLUDE_DIR AND GLFW_LIBRARY)
+            veduta_add_c_test(veduta_example_fullscreen_warp
+                examples/fullscreen_warp.c)
+            target_include_directories(veduta_example_fullscreen_warp PRIVATE
+                ${GLFW_INCLUDE_DIR})
+            target_link_libraries(veduta_example_fullscreen_warp PRIVATE
+                veduta OpenGL::GL ${GLFW_LIBRARY})
+            if(WIN32)
+                target_link_libraries(veduta_example_fullscreen_warp PRIVATE
+                    user32 gdi32 shell32)
+            endif()
+        else()
+            message(STATUS
+                "GLFW/OpenGL not found; skipping fullscreen warp example")
+        endif()
+    endif()
+endif()
+
+if(VEDUTA_BUILD_BENCHMARKS)
+    veduta_add_c_test(veduta_bench bench/bench_veduta.c)
+    target_link_libraries(veduta_bench PRIVATE veduta)
+endif()
+
 if(VEDUTA_BUILD_TESTS)
     enable_testing()
     veduta_add_c_test(test_veduta tests/test_veduta.c)
     target_link_libraries(test_veduta PRIVATE veduta)
     add_test(NAME test_veduta COMMAND test_veduta)
+
+    veduta_add_c_test(test_property tests/test_property.c)
+    target_link_libraries(test_property PRIVATE veduta)
+    add_test(NAME test_property COMMAND test_property)
+
+    if(VEDUTA_BUILD_EXAMPLES)
+        add_test(NAME veduta_example_cpu_ray
+            COMMAND veduta_example_cpu_ray)
+        add_test(NAME veduta_example_direct_raster
+            COMMAND veduta_example_direct_raster)
+    endif()
 
     if(VEDUTA_ENABLE_GLSL)
         veduta_add_c_test(test_amalgamation_ref tests/amalgamation_smoke.c)

@@ -217,6 +217,31 @@ y separately for y-down render targets. See [veduta(3)](man/veduta.3)
 for the full blend equation, Newton limits, failure sentinels, and projection
 definitions.
 
+## Examples, benchmarks, and tests
+
+Runnable examples live in [`examples/`](examples/):
+
+- `cpu_ray.c`: minimal CPU inverse mapping and round trip.
+- `direct_raster.c`: direct clipping with cached support classification.
+- `fullscreen_warp.c`: GLFW/OpenGL 3.3 fullscreen warp using the embedded
+  `vd_glsl_ray()` snippet (requires GLFW/OpenGL at build time and a display to
+  run).
+- `consumer/`: minimal external CMake project using `find_package(veduta)`.
+
+Top-level CMake builds the examples and the microbenchmark harness by default
+(`-DVEDUTA_BUILD_EXAMPLES=OFF` and `-DVEDUTA_BUILD_BENCHMARKS=OFF` disable
+them):
+
+```sh
+./build/veduta_example_cpu_ray
+./build/veduta_example_direct_raster
+./build/veduta_bench
+```
+
+The test suite includes `tests/test_property.c`, a deterministic property and
+malformed-input fuzz test covering extreme floats, NaN/Inf inputs, random
+projector mutations, and mapping round trips.
+
 ## License
 
 Mozilla Public License 2.0 (`MPL-2.0`). See [LICENSE](LICENSE).

@@ -123,7 +123,7 @@ extern "C" {
 #endif
 
 #define VD_VERSION_MAJOR 4
-#define VD_VERSION_MINOR 3
+#define VD_VERSION_MINOR 4
 #define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */

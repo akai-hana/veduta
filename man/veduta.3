@@ -1102,6 +1102,19 @@ as
 instead of the split header and manifest.
 .It Dv VEDUTA_BUILD_TESTS
 Default ON only for a top-level build.
+Builds the C tests including the deterministic property/fuzz test
+.Pa tests/test_property.c
+and the portable repository checks.
+.It Dv VEDUTA_BUILD_EXAMPLES
+Default ON only for a top-level build.
+Builds the CPU ray, direct rasterization, and (when GLFW/OpenGL are available)
+fullscreen warp examples under
+.Pa examples/ .
+.It Dv VEDUTA_BUILD_BENCHMARKS
+Default ON only for a top-level build.
+Builds the
+.Pa veduta_bench
+microbenchmark harness.
 .It Dv VEDUTA_BUILD_GL_PARITY_TESTS
 Default ON when GLFW/OpenGL are available and GLSL is enabled.
 .It Dv VEDUTA_ENABLE_SANITIZERS , Dv VEDUTA_WARNINGS_AS_ERRORS
@@ -1251,8 +1264,13 @@ The generated snippets target GLSL 330 core, GLSL ES 300 (WebGL2), and
 GLSL 450 including Vulkan SPIR-V compilation. They declare highp float/int
 precision qualifiers when GL_ES is defined.
 .Sh HISTORY
-Veduta 4.3.0 is the current release.
-This release adds equidistant and equisolid fisheye projections with matching
+Veduta 4.4.0 is the current release.
+This release adds runnable CPU/GLSL/consumer examples, a microbenchmark harness,
+and deterministic property/fuzz tests for malformed projectors and extreme
+inputs.
+Veduta 4.3.0 validated the generated snippets for GLSL 330 core, GLSL ES 300
+(WebGL2), and GLSL 450/Vulkan, adding an ESSL precision guard.
+Veduta 4.2.0 added equidistant and equisolid fisheye projections with matching
 CPU and GLSL forward/inverse mapping, FOV conversions, and metadata.
 Veduta 4.1.0 added depth-range helpers and clip entry points for both OpenGL
 and zero-to-one normalized depth while keeping y-up orientation fixed and

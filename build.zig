@@ -118,6 +118,21 @@ pub fn build(b: *std.Build) void {
     });
     const run_c_tests = b.addRunArtifact(c_tests);
 
+    const property_tests = b.addExecutable(.{
+        .name = "test_property",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    addVedutaC(b, property_tests.root_module, target, glsl_source, false);
+    property_tests.root_module.addCSourceFiles(.{
+        .files = &.{"tests/test_property.c"},
+        .flags = &c_flags,
+    });
+    const run_property_tests = b.addRunArtifact(property_tests);
+
     const amalgamation_tests = b.addExecutable(.{
         .name = "test_amalgamation",
         .root_module = b.createModule(.{
@@ -138,9 +153,27 @@ pub fn build(b: *std.Build) void {
 
     // Cross-file version, constant, GLSL validation, docs, and manpage checks
     // use portable Python scripts when a host interpreter is available.
+    const bench_exe = b.addExecutable(.{
+        .name = "veduta_bench",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    addVedutaC(b, bench_exe.root_module, target, glsl_source, false);
+    bench_exe.root_module.addCSourceFiles(.{
+        .files = &.{"bench/bench_veduta.c"},
+        .flags = &c_flags,
+    });
+    const run_bench = b.addRunArtifact(bench_exe);
+    const bench_step = b.step("bench", "Run the C microbenchmark");
+    bench_step.dependOn(&run_bench.step);
+
     const test_step = b.step("test", "Run C, Zig, and repository checks");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
+    test_step.dependOn(&run_property_tests.step);
     test_step.dependOn(&run_amalgamation_tests.step);
     if (b.findProgram(.{ .names = &.{ "python3", "python" } })) |python| {
         const checks = [_]struct {
