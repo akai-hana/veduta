@@ -36,7 +36,7 @@ extern "C" {
 #endif
 
 #define VD_VERSION_MAJOR 4
-#define VD_VERSION_MINOR 1
+#define VD_VERSION_MINOR 2
 #define VD_VERSION_PATCH 0
 
 /* Explicit symbol visibility for shared builds. */
@@ -62,6 +62,8 @@ typedef enum vd_projection {
     VD_STEREOGRAPHIC = VD_PROJ_STEREOGRAPHIC,
     VD_MERCATOR = VD_PROJ_MERCATOR,
     VD_EQUIRECTANGULAR = VD_PROJ_EQUIRECTANGULAR,
+    VD_EQUIDISTANT = VD_PROJ_EQUIDISTANT,
+    VD_EQUISOLID = VD_PROJ_EQUISOLID,
     VD_PROJECTION_COUNT = VD_PROJ_COUNT
 } vd_projection;
 

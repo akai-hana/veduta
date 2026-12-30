@@ -396,6 +396,141 @@ static int equirectangular_forward(float scale, const float q[3], float out[2])
     return VD_OK;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Equidistant fisheye projection                                              */
+/* -------------------------------------------------------------------------- */
+
+static float equidistant_hfov_scale(float hfov_deg)
+{
+    float h = fminf(sanitize_hfov(hfov_deg), VD_PROJ_MAX_HFOV_EQUIDISTANT);
+    return h * VD_DEG2RAD * 0.5f;
+}
+
+static float equidistant_hfov_to_vfov(float hfov_deg, float aspect)
+{
+    float y = equidistant_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
+    float vfov = 2.0f * fminf(y, VD_PI);
+    return clampf(vfov * VD_RAD2DEG, VD_MIN_VFOV_DEG, VD_MAX_VFOV_DEG);
+}
+
+static float equidistant_vfov_to_hfov(float vfov_deg, float aspect)
+{
+    float vfov = sanitize_vfov(vfov_deg);
+    float scale = (vfov * VD_DEG2RAD * 0.5f) * sanitize_aspect(aspect);
+    return clampf(2.0f * scale * VD_RAD2DEG,
+                  VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_EQUIDISTANT);
+}
+
+static int equidistant_inverse(float scale, const float ndc[2], float out[3])
+{
+    out[0] = out[1] = out[2] = 0.0f;
+    float x, y;
+    if (!scaled_ndc(scale, ndc, &x, &y)) return 0;
+    float r2 = x * x + y * y;
+    if (!isfinite(r2)) return 0;
+    float r = sqrtf(r2);
+    if (!(r <= VD_PI)) return 0;
+    float sinc;
+    if (r < 1e-4f) {
+        sinc = 1.0f - r2 / 6.0f;
+    } else {
+        sinc = sinf(r) / r;
+    }
+    out[0] = x * sinc;
+    out[1] = y * sinc;
+    out[2] = cosf(r);
+    return finite3(out);
+}
+
+static int equidistant_forward(float scale, const float q[3], float out[2])
+{
+    out[0] = out[1] = 0.0f;
+    if (!valid_scale(scale)) return VD_INVALID;
+    float rho = sqrtf(q[0] * q[0] + q[1] * q[1]);
+    if (!isfinite(rho)) return VD_INVALID;
+    float factor;
+    if (rho <= VD_INTERNAL_EPS) {
+        if (!(q[2] > VD_INTERNAL_EPS)) return VD_INVALID;
+        factor = 1.0f;
+    } else {
+        float theta = atan2f(rho, q[2]);
+        factor = theta / rho;
+    }
+    if (!isfinite(factor)) return VD_INVALID;
+    float cx = (q[0] * factor) / scale;
+    float cy = (q[1] * factor) / scale;
+    if (!isfinite(cx) || !isfinite(cy)) return VD_INVALID;
+    out[0] = cx;
+    out[1] = cy;
+    return VD_OK;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Equisolid fisheye projection                                               */
+/* -------------------------------------------------------------------------- */
+
+static float equisolid_hfov_scale(float hfov_deg)
+{
+    float h = fminf(sanitize_hfov(hfov_deg), VD_PROJ_MAX_HFOV_EQUISOLID);
+    return 2.0f * sinf(h * VD_DEG2RAD * 0.25f);
+}
+
+static float equisolid_hfov_to_vfov(float hfov_deg, float aspect)
+{
+    float y = equisolid_hfov_scale(hfov_deg) / sanitize_aspect(aspect);
+    float half_sine = fminf(y * 0.5f, 1.0f);
+    float vfov = 4.0f * asinf(half_sine);
+    return clampf(vfov * VD_RAD2DEG, VD_MIN_VFOV_DEG, VD_MAX_VFOV_DEG);
+}
+
+static float equisolid_vfov_to_hfov(float vfov_deg, float aspect)
+{
+    float vfov = sanitize_vfov(vfov_deg);
+    float scale = 2.0f * sinf(vfov * VD_DEG2RAD * 0.25f) *
+                  sanitize_aspect(aspect);
+    if (scale >= 2.0f) return VD_PROJ_MAX_HFOV_EQUISOLID;
+    float hfov = 4.0f * asinf(scale * 0.5f);
+    return clampf(hfov * VD_RAD2DEG,
+                  VD_MIN_HFOV_DEG, VD_PROJ_MAX_HFOV_EQUISOLID);
+}
+
+static int equisolid_inverse(float scale, const float ndc[2], float out[3])
+{
+    out[0] = out[1] = out[2] = 0.0f;
+    float x, y;
+    if (!scaled_ndc(scale, ndc, &x, &y)) return 0;
+    float r2 = x * x + y * y;
+    if (!isfinite(r2) || r2 > 4.0f) return 0;
+    float factor = sqrtf(fmaxf(0.0f, 1.0f - r2 * 0.25f));
+    out[0] = x * factor;
+    out[1] = y * factor;
+    out[2] = 1.0f - r2 * 0.5f;
+    return finite3(out);
+}
+
+static int equisolid_forward(float scale, const float q[3], float out[2])
+{
+    out[0] = out[1] = 0.0f;
+    if (!valid_scale(scale)) return VD_INVALID;
+    float rho = sqrtf(q[0] * q[0] + q[1] * q[1]);
+    if (!isfinite(rho)) return VD_INVALID;
+    float factor;
+    if (rho <= VD_INTERNAL_EPS) {
+        if (!(q[2] > VD_INTERNAL_EPS)) return VD_INVALID;
+        factor = 1.0f;
+    } else {
+        float theta = atan2f(rho, q[2]);
+        factor = 2.0f * sinf(theta * 0.5f) / rho;
+    }
+    if (!isfinite(factor)) return VD_INVALID;
+    float cx = (q[0] * factor) / scale;
+    float cy = (q[1] * factor) / scale;
+    if (!isfinite(cx) || !isfinite(cy)) return VD_INVALID;
+    out[0] = cx;
+    out[1] = cy;
+    return VD_OK;
+}
+
 /* One descriptor per projection: metadata, scale resolution, FOV conversion,
  * and forward/inverse math all dispatch through this table. */
 static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
@@ -446,6 +581,26 @@ static const vd_projection_ops projection_ops[VD_PROJ_COUNT] = {
         .vfov_to_hfov = equirectangular_vfov_to_hfov,
         .forward = equirectangular_forward,
         .inverse = equirectangular_inverse,
+    },
+    {
+        .info = { "equidistant", VD_PROJ_MAX_HFOV_EQUIDISTANT, 2.0f,
+                  VD_INFO_ANTIPODE },
+        .id = VD_EQUIDISTANT,
+        .hfov_scale = equidistant_hfov_scale,
+        .hfov_to_vfov = equidistant_hfov_to_vfov,
+        .vfov_to_hfov = equidistant_vfov_to_hfov,
+        .forward = equidistant_forward,
+        .inverse = equidistant_inverse,
+    },
+    {
+        .info = { "equisolid", VD_PROJ_MAX_HFOV_EQUISOLID, 2.5f,
+                  VD_INFO_ANTIPODE },
+        .id = VD_EQUISOLID,
+        .hfov_scale = equisolid_hfov_scale,
+        .hfov_to_vfov = equisolid_hfov_to_vfov,
+        .vfov_to_hfov = equisolid_vfov_to_hfov,
+        .forward = equisolid_forward,
+        .inverse = equisolid_inverse,
     },
 };
 

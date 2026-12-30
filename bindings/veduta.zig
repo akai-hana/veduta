@@ -41,6 +41,8 @@ pub const panini: Projection = c.VD_PANINI;
 pub const stereographic: Projection = c.VD_STEREOGRAPHIC;
 pub const mercator: Projection = c.VD_MERCATOR;
 pub const equirectangular: Projection = c.VD_EQUIRECTANGULAR;
+pub const equidistant: Projection = c.VD_EQUIDISTANT;
+pub const equisolid: Projection = c.VD_EQUISOLID;
 
 pub const ok: Status = c.VD_OK;
 pub const behind: Status = c.VD_BEHIND;

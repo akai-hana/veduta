@@ -12,8 +12,8 @@
 
 Veduta is a small, dependency-free C99 library for nonlinear camera projections.
 It provides CPU projection math and matching GLSL 330 snippets for rectilinear,
-Panini, stereographic, Mercator, and equirectangular projections, with smooth
-blending between any two projections.
+Panini, stereographic, Mercator, equirectangular, equidistant fisheye, and
+equisolid fisheye projections, with smooth blending between any two projections.
 
 - **Stateless and allocation-free**: no heap allocation, mutable globals, OS, or
   thread dependencies. Projectors are plain copyable values.

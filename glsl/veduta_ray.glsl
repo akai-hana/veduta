@@ -118,6 +118,20 @@ bool vd_inverse_component(vec2 c, int p, float s, out vec3 r) {
             abs(lat) > VD_INTERNAL_HALF_PI) return false;
         float cl = cos(lat);
         r = vec3(sin(lon) * cl, sin(lat), cos(lon) * cl);
+    } else if (p == VD_PROJ_EQUIDISTANT) {
+        float x = c.x * s, y = c.y * s;
+        float r2 = x * x + y * y;
+        if (!vd_finite(r2)) return false;
+        float rad = sqrt(r2);
+        if (!(rad <= VD_INTERNAL_PI)) return false;
+        float sinc = rad < 1e-4 ? 1.0 - r2 / 6.0 : sin(rad) / rad;
+        r = vec3(x * sinc, y * sinc, cos(rad));
+    } else if (p == VD_PROJ_EQUISOLID) {
+        float x = c.x * s, y = c.y * s;
+        float r2 = x * x + y * y;
+        if (!vd_finite(r2) || r2 > 4.0) return false;
+        float factor = sqrt(max(0.0, 1.0 - r2 * 0.25));
+        r = vec3(x * factor, y * factor, 1.0 - r2 * 0.5);
     } else {
         return false;
     }

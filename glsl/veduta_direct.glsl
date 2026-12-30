@@ -36,6 +36,21 @@ bool vd_fcomp(vec3 p, int proj, float s, out vec2 c) {
         r = max(r, VD_INTERNAL_EPS);
         float lon = (q.x == 0.0 && q.z == 0.0) ? 0.0 : atan(q.x, q.z);
         c = vec2(lon, atan(q.y, r)) / s;
+    } else if (proj == VD_PROJ_EQUIDISTANT ||
+               proj == VD_PROJ_EQUISOLID) {
+        float rho = sqrt(q.x * q.x + q.y * q.y);
+        if (!vd_finite(rho)) return false;
+        float factor;
+        if (rho <= VD_INTERNAL_EPS) {
+            if (!(q.z > VD_INTERNAL_EPS)) return false;
+            factor = 1.0;
+        } else {
+            float theta = atan(rho, q.z);
+            factor = proj == VD_PROJ_EQUIDISTANT
+                ? theta / rho : 2.0 * sin(theta * 0.5) / rho;
+        }
+        if (!vd_finite(factor)) return false;
+        c = vec2(q.x * factor, q.y * factor) / s;
     } else return false;
     if (!vd_finite(c.x) || !vd_finite(c.y)) {
         c = vec2(0.0);

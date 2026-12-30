@@ -115,7 +115,7 @@ static void print_clip(const char *label, const vd_projector *projector) {
 int main(void) {
     static const vd_projection projections[VD_PROJECTION_COUNT] = {
         VD_RECTILINEAR, VD_PANINI, VD_STEREOGRAPHIC, VD_MERCATOR,
-        VD_EQUIRECTANGULAR
+        VD_EQUIRECTANGULAR, VD_EQUIDISTANT, VD_EQUISOLID
     };
     static const vd_depth_range ranges[3] = {
         VD_DEPTH_OPENGL, VD_DEPTH_ZERO_TO_ONE, (vd_depth_range)9

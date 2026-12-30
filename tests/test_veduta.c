@@ -81,12 +81,18 @@ static void test_info(void)
           VD_INFO_POLES | VD_INFO_SEAM },
         { "equirectangular", VD_PROJ_MAX_HFOV_EQUIRECTANGULAR, 2.0f,
           VD_INFO_POLES | VD_INFO_SEAM },
+        { "equidistant", VD_PROJ_MAX_HFOV_EQUIDISTANT, 2.0f,
+          VD_INFO_ANTIPODE },
+        { "equisolid", VD_PROJ_MAX_HFOV_EQUISOLID, 2.5f,
+          VD_INFO_ANTIPODE },
     };
     CHECK(VD_RECTILINEAR == VD_PROJ_RECTILINEAR);
     CHECK(VD_PANINI == VD_PROJ_PANINI);
     CHECK(VD_STEREOGRAPHIC == VD_PROJ_STEREOGRAPHIC);
     CHECK(VD_MERCATOR == VD_PROJ_MERCATOR);
     CHECK(VD_EQUIRECTANGULAR == VD_PROJ_EQUIRECTANGULAR);
+    CHECK(VD_EQUIDISTANT == VD_PROJ_EQUIDISTANT);
+    CHECK(VD_EQUISOLID == VD_PROJ_EQUISOLID);
     CHECK(VD_PROJECTION_COUNT == VD_PROJ_COUNT);
     for (int i = 0; i < VD_PROJECTION_COUNT; i++) {
         const vd_projection_info *info = vd_projection_info_get((vd_projection)i);
@@ -133,6 +139,14 @@ static void test_projection_fov(void)
     CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUIRECTANGULAR, 360.0f, 2.0f), 180.0, 1e-4);
     CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUIRECTANGULAR, 360.0f, 4.0f), 90.0, 1e-4);
     CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIRECTANGULAR, 180.0f, 1.6f), 288.0, 1e-3);
+    CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUIDISTANT, 180.0f, 1.0f), 180.0, 1e-4);
+    CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUIDISTANT, 160.0f, 1.6f), 100.0, 1e-3);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIDISTANT, 180.0f, 1.0f), 180.0, 1e-3);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUIDISTANT, 160.0f, 1.6f), 256.0, 1e-3);
+    CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUISOLID, 180.0f, 1.0f), 180.0, 1e-4);
+    CHECK_NEAR(vd_projection_hfov_to_vfov(VD_EQUISOLID, 360.0f, 1.0f), 360.0, 1e-4);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUISOLID, 180.0f, 1.0f), 180.0, 1e-3);
+    CHECK_NEAR(vd_projection_vfov_to_hfov(VD_EQUISOLID, 360.0f, 1.0f), 360.0, 1e-3);
 
     /* Roundtrips across projections and aspects away from saturation. */
     for (int p = 0; p < VD_PROJECTION_COUNT; p++) {
@@ -145,7 +159,8 @@ static void test_projection_fov(void)
                 float hfov = hfovs[j];
                 float vfov = vd_projection_hfov_to_vfov(projection, hfov, aspect);
                 CHECK(isfinite(vfov) && vfov >= VD_MIN_VFOV_DEG && vfov <= VD_MAX_VFOV_DEG);
-                if (projection == VD_EQUIRECTANGULAR && vfov >= 180.0f - 1e-4f) {
+                if (projection == VD_EQUIRECTANGULAR &&
+                    vfov >= 180.0f - 1e-4f) {
                     /* The display reaches past the poles; forward FOV saturates. */
                     continue;
                 }
@@ -255,6 +270,8 @@ static void test_scales(void)
     CHECK_NEAR(vd_projection_scale(VD_STEREOGRAPHIC, 180.0f), 1.0, 1e-5);
     CHECK_NEAR(vd_projection_scale(VD_MERCATOR, 180.0f), (float)(M_PI / 2.0), 1e-5);
     CHECK_NEAR(vd_projection_scale(VD_EQUIRECTANGULAR, 180.0f), (float)(M_PI / 2.0), 1e-5);
+    CHECK_NEAR(vd_projection_scale(VD_EQUIDISTANT, 180.0f), (float)(M_PI / 2.0), 1e-5);
+    CHECK_NEAR(vd_projection_scale(VD_EQUISOLID, 180.0f), sqrtf(2.0f), 1e-5);
 
     /* Scales stay finite and positive at extreme field of view. */
     for (int i = 0; i < VD_PROJECTION_COUNT; i++) {
@@ -527,6 +544,9 @@ static void test_roundtrips(void)
         { VD_RECTILINEAR, VD_STEREOGRAPHIC, 0.4f, 100.0f },
         { VD_STEREOGRAPHIC, VD_EQUIRECTANGULAR, 0.6f, 90.0f },
         { VD_MERCATOR, VD_EQUIRECTANGULAR, 0.5f, 80.0f },
+        { VD_EQUIDISTANT, VD_EQUISOLID, 0.5f, 140.0f },
+        { VD_RECTILINEAR, VD_EQUIDISTANT, 0.5f, 100.0f },
+        { VD_EQUISOLID, VD_EQUIRECTANGULAR, 0.5f, 140.0f },
     };
     const float blend_points[][2] = {
         { 0.0f, 0.0f },
@@ -793,6 +813,50 @@ static void test_domains_and_overflow(void)
     ray[0] = ray[1] = ray[2] = 5.0f;
     CHECK(vd_screen_to_ray(&eq_out, 0.0f, 0.6f, ray) == VD_INVALID);
     CHECK_ZERO3(ray);
+
+    /* Fisheye domains are circular in the planar image. */
+    const vd_projection fish_models[2] = { VD_EQUIDISTANT, VD_EQUISOLID };
+    for (int f = 0; f < 2; f++) {
+        vd_projector fish = vd_projector_create(
+            fish_models[f], fish_models[f], 0.0f, 360.0f, 1.0f);
+        float fish_ray[3];
+        CHECK(vd_screen_to_ray(&fish, 1.0f, 0.0f, fish_ray) == VD_OK);
+        CHECK(isfinite(fish_ray[0]) && isfinite(fish_ray[1]) &&
+              isfinite(fish_ray[2]));
+        ray[0] = ray[1] = ray[2] = 6.0f;
+        CHECK(vd_screen_to_ray(&fish, 1.0f, 1.0f, ray) == VD_INVALID);
+        CHECK_ZERO3(ray);
+    }
+
+    /* Known fisheye axis samples in both directions. */
+    vd_projector eqd180 = vd_projector_create(
+        VD_EQUIDISTANT, VD_EQUIDISTANT, 0.0f, 180.0f, 1.0f);
+    CHECK(vd_screen_to_ray(&eqd180, 1.0f, 0.0f, ray) == VD_OK);
+    CHECK_NEAR(ray[0], 1.0, 1e-5);
+    CHECK_NEAR(ray[1], 0.0, 1e-5);
+    CHECK_NEAR(ray[2], 0.0, 1e-5);
+    CHECK(vd_screen_to_ray(&eqd180, 0.0f, 1.0f, ray) == VD_OK);
+    CHECK_NEAR(ray[0], 0.0, 1e-5);
+    CHECK_NEAR(ray[1], 1.0, 1e-5);
+    CHECK_NEAR(ray[2], 0.0, 1e-5);
+    float fx = 0.0f, fy = 0.0f;
+    CHECK(vd_project_direction(&eqd180, 1.0f, 0.0f, 0.0f, &fx, &fy) == VD_OK);
+    CHECK_NEAR(fx, 1.0, 1e-5);
+    CHECK_NEAR(fy, 0.0, 1e-5);
+
+    vd_projector eqs180 = vd_projector_create(
+        VD_EQUISOLID, VD_EQUISOLID, 0.0f, 180.0f, 1.0f);
+    CHECK(vd_screen_to_ray(&eqs180, 1.0f, 0.0f, ray) == VD_OK);
+    CHECK_NEAR(ray[0], 1.0, 1e-5);
+    CHECK_NEAR(ray[1], 0.0, 1e-5);
+    CHECK_NEAR(ray[2], 0.0, 1e-5);
+    CHECK(vd_screen_to_ray(&eqs180, 0.0f, 1.0f, ray) == VD_OK);
+    CHECK_NEAR(ray[0], 0.0, 1e-5);
+    CHECK_NEAR(ray[1], 1.0, 1e-5);
+    CHECK_NEAR(ray[2], 0.0, 1e-5);
+    CHECK(vd_project_direction(&eqs180, 0.0f, 1.0f, 0.0f, &fx, &fy) == VD_OK);
+    CHECK_NEAR(fx, 0.0, 1e-5);
+    CHECK_NEAR(fy, 1.0, 1e-5);
 }
 
 static void test_auto_curve(void)
@@ -871,6 +935,10 @@ static void test_forward_statuses(void)
         VD_MERCATOR, VD_MERCATOR, 0.0f, 100.0f, aspect);
     vd_projector equirect = vd_projector_create(
         VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 100.0f, aspect);
+    vd_projector equidistant = vd_projector_create(
+        VD_EQUIDISTANT, VD_EQUIDISTANT, 0.0f, 100.0f, aspect);
+    vd_projector equisolid = vd_projector_create(
+        VD_EQUISOLID, VD_EQUISOLID, 0.0f, 100.0f, aspect);
     vd_projector blended = vd_projector_create(
         VD_RECTILINEAR, VD_PANINI, 0.5f, 100.0f, aspect);
     vd_projector blended_reverse = vd_projector_create(
@@ -904,6 +972,18 @@ static void test_forward_statuses(void)
     CHECK(vd_project_direction(&equirect, 0.0f, 1.0f, 0.0f, &x, &y) == VD_OK);
     CHECK_NEAR(x, 0.0, 1e-6);
     CHECK(isfinite(y) && y > 0.0f);
+
+    /* Fisheye models accept the vertical axis and reject the antipode. */
+    for (int i = 0; i < 2; i++) {
+        vd_projector fish = i == 0 ? equidistant : equisolid;
+        x = y = 3.0f;
+        CHECK(vd_project_direction(&fish, 0.0f, 1.0f, 0.0f, &x, &y) == VD_OK);
+        CHECK_NEAR(x, 0.0, 1e-6);
+        CHECK(isfinite(y) && y > 0.0f);
+        x = y = 3.0f;
+        CHECK(vd_project_direction(&fish, 0.0f, 0.0f, 1.0f, &x, &y) == VD_INVALID);
+        CHECK_ZERO2(x, y);
+    }
 
     x = y = 3.0f;
     CHECK(vd_project_direction(&blended, 0.0f, 0.0f, 1.0f, &x, &y) == VD_INVALID);
@@ -943,6 +1023,8 @@ static void test_magnitude_invariance(void)
         { VD_STEREOGRAPHIC, VD_STEREOGRAPHIC, 0.0f },
         { VD_MERCATOR, VD_MERCATOR, 0.0f },
         { VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f },
+        { VD_EQUIDISTANT, VD_EQUIDISTANT, 0.0f },
+        { VD_EQUISOLID, VD_EQUISOLID, 0.0f },
         { VD_RECTILINEAR, VD_PANINI, 0.5f },
         { VD_PANINI, VD_MERCATOR, 0.5f },
     };
@@ -1012,6 +1094,14 @@ static void test_direct_support(void)
     vd_projector equirect_wide = vd_projector_create(
         VD_EQUIRECTANGULAR, VD_EQUIRECTANGULAR, 0.0f, 320.0f, aspect);
     CHECK(vd_projector_direct_support(&equirect_wide) == VD_DIRECT_NONE);
+
+    vd_projector equidistant_wide = vd_projector_create(
+        VD_EQUIDISTANT, VD_EQUIDISTANT, 0.0f, 320.0f, aspect);
+    CHECK(vd_projector_direct_support(&equidistant_wide) == VD_DIRECT_NONE);
+
+    vd_projector equisolid_wide = vd_projector_create(
+        VD_EQUISOLID, VD_EQUISOLID, 0.0f, 320.0f, aspect);
+    CHECK(vd_projector_direct_support(&equisolid_wide) == VD_DIRECT_NONE);
 
     CHECK(vd_projector_direct_support(NULL) == VD_DIRECT_NONE);
 }

@@ -56,6 +56,8 @@ def main() -> int:
         "VD_PROJ_STEREOGRAPHIC",
         "VD_PROJ_MERCATOR",
         "VD_PROJ_EQUIRECTANGULAR",
+        "VD_PROJ_EQUIDISTANT",
+        "VD_PROJ_EQUISOLID",
         "VD_MIN_ASPECT",
         "VD_MAX_ASPECT",
         "VD_INTERNAL_MIN_SCALE",

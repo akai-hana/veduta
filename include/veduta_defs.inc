@@ -23,7 +23,9 @@
 #define VD_PROJ_STEREOGRAPHIC 2
 #define VD_PROJ_MERCATOR 3
 #define VD_PROJ_EQUIRECTANGULAR 4
-#define VD_PROJ_COUNT 5
+#define VD_PROJ_EQUIDISTANT 5
+#define VD_PROJ_EQUISOLID 6
+#define VD_PROJ_COUNT 7
 
 /* Clip-space normalized depth conventions (shared with GLSL). */
 #define VD_DEPTH_RANGE_OPENGL 0
@@ -36,6 +38,8 @@
 #define VD_PROJ_MAX_HFOV_STEREOGRAPHIC 358.0f
 #define VD_PROJ_MAX_HFOV_MERCATOR 360.0f
 #define VD_PROJ_MAX_HFOV_EQUIRECTANGULAR 360.0f
+#define VD_PROJ_MAX_HFOV_EQUIDISTANT 360.0f
+#define VD_PROJ_MAX_HFOV_EQUISOLID 360.0f
 
 /* Projection metadata hint flags. */
 #define VD_INFO_SEAM 1

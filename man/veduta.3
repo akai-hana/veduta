@@ -58,8 +58,9 @@
 Veduta is a small, dependency-free, allocation-free C99 library for nonlinear
 camera projections.
 It provides CPU mapping and matching GLSL 330 snippets for rectilinear,
-Panini, stereographic, Mercator, and equirectangular projections, plus
-ray-space blending between any two projections.
+Panini, stereographic, Mercator, equirectangular, equidistant fisheye, and
+equisolid fisheye projections, plus ray-space blending between any two
+projections.
 .Pp
 The library has no renderer backend and performs no ray tracing.
 Callers can use the inverse display-to-ray mapping for a fullscreen warp,
@@ -121,7 +122,8 @@ Display aspect scales the vertical NDC extent:
 .Em ndc_y = cy * aspect .
 .It
 Projection IDs are stable and shared with GLSL:
-0 rectilinear, 1 Panini, 2 stereographic, 3 Mercator, 4 equirectangular.
+0 rectilinear, 1 Panini, 2 stereographic, 3 Mercator, 4 equirectangular,
+5 equidistant, 6 equisolid.
 .It
 Mapping fails rather than propagating NaN or Inf.
 Unless stated otherwise, every output is zeroed on every failure return.
@@ -152,10 +154,10 @@ degrees.
 .It Dv VD_MIN_ASPECT , Dv VD_MAX_ASPECT
 Aspect-ratio sanitization bounds
 .Li [0.001, 1000] .
-.It Dv VD_PROJ_RECTILINEAR No \&... Dv VD_PROJ_EQUIRECTANGULAR
-Stable projection indices 0 through 4;
+.It Dv VD_PROJ_RECTILINEAR No \&... Dv VD_PROJ_EQUISOLID
+Stable projection indices 0 through 6;
 .Dv VD_PROJ_COUNT
-is 5.
+is 7.
 .It Dv VD_PROJ_MAX_HFOV_RECTILINEAR
 178 degrees.
 .It Dv VD_PROJ_MAX_HFOV_PANINI
@@ -165,6 +167,10 @@ is 5.
 .It Dv VD_PROJ_MAX_HFOV_MERCATOR
 360 degrees.
 .It Dv VD_PROJ_MAX_HFOV_EQUIRECTANGULAR
+360 degrees.
+.It Dv VD_PROJ_MAX_HFOV_EQUIDISTANT
+360 degrees.
+.It Dv VD_PROJ_MAX_HFOV_EQUISOLID
 360 degrees.
 .It Dv VD_INFO_SEAM , Dv VD_INFO_ANTIPODE , Dv VD_INFO_POLES
 Projection metadata flag bits 1, 2, and 4.
@@ -381,6 +387,54 @@ clamping
 .Em r
 away from zero and choosing longitude zero on the exact vertical axis.
 Longitude is numerically ambiguous at the exact poles.
+.It Sy equidistant
+Metadata: maximum horizontal FOV 360 degrees, curvature 2, antipode flag.
+Scale
+.Em s = hfov/2
+in radians.
+Inverse with
+.Em x = cx*s ,
+.Em y = cy*s ,
+and
+.Em r = sqrt(x^2+y^2)
+rejects
+.Em r > pi
+and otherwise outputs
+.Pq x*sinc(r) , y*sinc(r) , cos(r) ,
+where
+.Em sinc(r) = sin(r)/r
+with its small-angle series near zero.
+Forward computes
+.Em rho = sqrt(x^2+y^2) ,
+.Em theta = atan2(rho,z) ,
+and maps
+.Pq x*theta/rho , y*theta/rho
+divided by
+.Em s ;
+the exact axis requires positive forward depth and the antipode/seam is
+invalid.
+.It Sy equisolid
+Metadata: maximum horizontal FOV 360 degrees, curvature 2.5, antipode flag.
+Scale
+.Em s = 2*sin(hfov/4) .
+Inverse with
+.Em x = cx*s ,
+.Em y = cy*s ,
+and
+.Em r^2 = x^2+y^2
+rejects
+.Em r^2 > 4
+and otherwise outputs
+.Pq x*sqrt(1-r^2/4) , y*sqrt(1-r^2/4) , 1-r^2/2 .
+Forward computes
+.Em rho = sqrt(x^2+y^2) ,
+.Em theta = atan2(rho,z) ,
+and maps
+.Pq 2*x*sin(theta/2)/rho , 2*y*sin(theta/2)/rho
+divided by
+.Em s ;
+the exact axis requires positive forward depth and the antipode/seam is
+invalid.
 .El
 .Pp
 .Fn vd_projection_info_get
@@ -496,7 +550,12 @@ stereographic
 .Em tan(h/4) ;
 Mercator and equirectangular
 .Em h/2
-radians.
+radians;
+equidistant
+.Em h/2
+radians;
+equisolid
+.Em 2*sin(h/4) .
 .Fn vd_projection_scale
 returns this value directly, with invalid IDs using rectilinear.
 .Pp
@@ -515,7 +574,11 @@ stereographic uses
 Mercator uses
 .Em 4*atan(tanh(y/2)) ;
 equirectangular uses
-.Em 2*min(y, pi/2) .
+.Em 2*min(y, pi/2) ;
+equidistant uses
+.Em 2*min(y, pi) ;
+equisolid uses
+.Em 4*asin(min(y/2, 1)) .
 All results are converted to degrees and clamped to vertical FOV bounds.
 Horizontal inputs at or above the projection maximum produce the same
 saturated result as the maximum itself.
@@ -577,6 +640,23 @@ degrees clamped to
 .Li [1, 360] .
 It saturates to 360 when
 .Em v*A >= 360 .
+.It equidistant
+The result is
+.Em v*A
+degrees clamped to
+.Li [1, 360] .
+It saturates to 360 when
+.Em v*A >= 360 .
+.It equisolid
+For
+.Em v >= 360
+the result is 360.
+Otherwise
+.Em 4*asin(sin(v/4)*A)
+in degrees clamps to 360.
+It saturates to 360 once
+.Em sin(v/4)*A >= 1 ,
+which occurs below 360 degrees for aspect above 1.
 .El
 .Pp
 These thresholds are exact earlier saturation points; do not assume
@@ -1168,9 +1248,11 @@ void main() {
 The C API requires C99 with standard math functions and IEEE 754 semantics.
 The generated snippets target GLSL 330.
 .Sh HISTORY
-Veduta 4.1.0 is the current release.
-This release adds depth-range helpers and clip entry points for both OpenGL and
-zero-to-one normalized depth while keeping y-up orientation fixed and
+Veduta 4.2.0 is the current release.
+This release adds equidistant and equisolid fisheye projections with matching
+CPU and GLSL forward/inverse mapping, FOV conversions, and metadata.
+Veduta 4.1.0 added depth-range helpers and clip entry points for both OpenGL
+and zero-to-one normalized depth while keeping y-up orientation fixed and
 documented across C and GLSL, plus a verified single-header amalgamation
 install option.
 Veduta 4.0.0 simplified the public API to a small raylib-style core, removed
